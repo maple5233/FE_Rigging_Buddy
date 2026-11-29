@@ -5,7 +5,7 @@ function isSaviorSlot(slot = activeSlotEntry()) {
 
 function slotTriggerMarkup() {
   const slot = activeSlotEntry();
-  const label = slot ? slot.name : '存档1';
+  const label = slot ? slot.name : '选择路线';
   const saviorBtn = isSaviorSlot(slot)
     ? `<button type="button" class="savior-pick-btn" data-action="savior-pick">跨线选种</button>`
     : '';
@@ -27,13 +27,13 @@ function openSlotManager() {
     <p class="slot-hint">所有路线存档保存在同一个备份文件中。选择「救世主」创建后将进入跨线选种流程。</p>
     <div class="slot-list" aria-live="polite"></div>
     <section class="slot-create">
-      <h3>新建存档槽</h3>
+      <h3>选择路线新建存档槽</h3>
       <label class="slot-name-field">自定义名称（可选）<input type="text" maxlength="40" placeholder="留空则按所选主角命名" data-new-slot-name></label>
       <div class="slot-presets">${presetButtons}</div>
     </section>
     <p class="editor-error" role="alert"></p>
     <div class="choice-actions">
-      <button type="button" data-import-new-slot>导入单线为新槽</button>
+      <button type="button" data-import-new-slot>导入备份文件</button>
       <button type="button" data-close>关闭</button>
     </div>`;
 
@@ -48,6 +48,10 @@ function openSlotManager() {
 
   function drawList() {
     const slots = slotStore.list();
+    if (!slots.length) {
+      listEl.innerHTML = '<p class="slot-empty">当前还没有路线存档槽，请在下方选择一条路线开始，或直接导入备份文件。</p>';
+      return;
+    }
     listEl.innerHTML = slots.map(slot => {
       const active = slot.id === activeSlotId;
       const peopleText = slot.id === activeSlotId

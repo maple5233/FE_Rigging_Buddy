@@ -113,14 +113,27 @@ window.RiggingSlots = (() => {
       try { return parseIndex(local().getItem(indexKey)); } catch { return null; }
     }
 
+    function hasLegacyData() {
+      try {
+        const text = local().getItem(base);
+        if (!text) return false;
+        const parsed = JSON.parse(text);
+        return Boolean(parsed && Array.isArray(parsed.roster) && parsed.roster.length > 0);
+      } catch {
+        return false;
+      }
+    }
+
     function list(index = readIndex()) {
-      return index ? index.slots : [{ id: MAIN, name: '存档1', preset: null, updatedAt: null, people: null }];
+      if (index) return index.slots;
+      return hasLegacyData() ? [{ id: MAIN, name: '存档1', preset: null, updatedAt: null, people: null }] : [];
     }
 
     function writeIndex(change, seedMeta) {
-      const current = readIndex() || {
-        slots: [{ id: MAIN, name: '存档1', preset: null, updatedAt: Date.now(), people: null, ...(seedMeta || {}) }],
-        last: MAIN
+      const existing = readIndex();
+      const current = existing || {
+        slots: hasLegacyData() ? [{ id: MAIN, name: '存档1', preset: null, updatedAt: Date.now(), people: null, ...(seedMeta || {}) }] : [],
+        last: hasLegacyData() ? MAIN : null
       };
       const next = change(current) || current;
       local().setItem(indexKey, JSON.stringify(next));
@@ -129,6 +142,7 @@ window.RiggingSlots = (() => {
 
     function startId() {
       const slots = list();
+      if (!slots.length) return null;
       let id = null;
       try { id = session().getItem(activeKey); } catch { id = null; }
       if (slots.some(s => s.id === id)) return id;
@@ -280,6 +294,15 @@ window.RiggingSlots = (() => {
     function exportBundle(currentId, currentState) {
       const slots = list();
       const normalizedCurrent = model.normalize(currentState);
+      if (!slots.length) {
+        const fallbackId = currentId || MAIN;
+        return {
+          version: 3,
+          activeSlotId: fallbackId,
+          shared: { expectationTemplates: mergeTemplates(readSharedTemplates(), normalizedCurrent.expectationTemplates) },
+          slots: [{ id: fallbackId, name: '存档1', preset: null, updatedAt: Date.now(), data: normalizedCurrent }]
+        };
+      }
       const templatesList = [readSharedTemplates(), normalizedCurrent.expectationTemplates];
       const outSlots = slots.map(slot => {
         const data = slot.id === currentId

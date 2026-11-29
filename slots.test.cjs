@@ -39,6 +39,19 @@ test('route presets include all 4 protagonists and Savior', () => {
   assert.equal(S.presetOf('leda').part3, false);
 });
 
+test('empty storage creates no default slot until a route is chosen', () => {
+  const { M, S, validate } = loadEnv();
+  const local = makeStorage();
+  const session = makeStorage();
+  const store = S.create({ base: 'fresh:save', local: () => local, session: () => session, model: M, validate });
+  assert.deepEqual([...store.list()], []);
+  assert.equal(store.startId(), null);
+  const leda = store.add({ presetKey: 'leda' });
+  assert.equal(store.list().length, 1);
+  assert.equal(store.list()[0].name, '蕾达');
+  assert.equal(store.startId(), leda.id);
+});
+
 test('multi-slot bundle exports all slots in one v3 JSON and restores cleanly', () => {
   const { M, S, validate } = loadEnv();
   const local = makeStorage();

@@ -97,7 +97,7 @@
     if (page === 'select') {
       if (typeof activeSlotEntry === 'function') {
         const slot = activeSlotEntry();
-        leading.push(local('slots', { label: `${slot ? slot.name : '存档1'} ▾`, kind: 'm-nav-slot', aria: '切换或管理路线存档槽' }));
+        leading.push(local('slots', { label: `${slot ? slot.name : '选择路线'} ▾`, kind: 'm-nav-slot', aria: '切换或管理路线存档槽' }));
       }
       const back = find('.toolbar [data-action="summary"]');
       if (back) leading.push(proxy(back, { label: '记录', icon: ICONS.back, kind: 'm-back', aria: '返回升级记录' }));
@@ -113,7 +113,7 @@
     } else if (page === 'summary') {
       if (typeof activeSlotEntry === 'function') {
         const slot = activeSlotEntry();
-        leading.push(local('slots', { label: `${slot ? slot.name : '存档1'} ▾`, kind: 'm-nav-slot', aria: '切换或管理路线存档槽' }));
+        leading.push(local('slots', { label: `${slot ? slot.name : '选择路线'} ▾`, kind: 'm-nav-slot', aria: '切换或管理路线存档槽' }));
         if (typeof isSaviorSlot === 'function' && isSaviorSlot(slot) && !sortMode && !app.classList.contains('multi-select-mode')) {
           leading.push(local('savior-pick', { label: '跨线选种', kind: 'm-nav-savior', aria: '跨线选种' }));
         }

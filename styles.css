@@ -5943,6 +5943,7 @@ button.record-chip.score-excellent-record:hover,
 .slot-dialog { padding:24px; width:min(620px, 94vw); max-height:85dvh; overflow-y:auto; box-sizing:border-box; }
 .slot-dialog h2, .savior-picker-dialog h2 { margin:0 0 6px; font-size:20px; font-weight:600; letter-spacing:.02em; }
 .slot-hint { margin:0 0 16px; color:var(--muted); font-size:13px; line-height:1.6; }
+.slot-empty { margin:0; padding:14px 16px; border:1px dashed var(--line); border-radius:10px; color:var(--muted); font-size:13px; line-height:1.6; text-align:center; }
 .slot-list { display:flex; flex-direction:column; gap:10px; max-height:260px; overflow-y:auto; margin-bottom:20px; }
 .slot-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:rgb(255 255 255 / .02); }
 .slot-row.is-active { border-color:rgb(216 195 148 / .55); background:rgb(216 195 148 / .07); }

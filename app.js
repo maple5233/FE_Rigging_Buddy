@@ -12,9 +12,9 @@ const slotStore = window.RiggingSlots.create({
   validate: raw => validate(raw)
 });
 let activeSlotId = slotStore.startId();
-const currentStateKey = () => slotStore.keyOf(activeSlotId);
+const currentStateKey = () => activeSlotId ? slotStore.keyOf(activeSlotId) : LOCAL_STATE_KEY;
 const RECORD_DRAFT_KEY = `${LOCAL_STATE_KEY}:record-draft`;
-function activeSlotEntry() { return slotStore.list().find(s => s.id === activeSlotId) || slotStore.list()[0]; }
+function activeSlotEntry() { return activeSlotId ? (slotStore.list().find(s => s.id === activeSlotId) || null) : null; }
 const trackedObjects = new WeakMap();
 let localSaveTimer, storageReady = false, storageBlocked = false, storageWarning = false, lastLocalSave = null;
 let storageIssue = '';
@@ -54,6 +54,7 @@ const persistence = window.RiggingPersistence.create({
 function trackState(value) { return window.RiggingPersistence.track(value, trackedObjects, scheduleLocalSave); }
 function scheduleLocalSave() { persistence.schedule(); }
 function saveLocalState(replace = false) {
+  if (!activeSlotId) return false;
   const ok = persistence.save(replace);
   if (ok) {
     slotStore.touch(activeSlotId, state);
@@ -61,7 +62,10 @@ function saveLocalState(replace = false) {
   }
   return ok;
 }
-function restoreLocalState() { persistence.restore(); }
+function restoreLocalState() {
+  if (!activeSlotId) { storageReady = true; return; }
+  persistence.restore();
+}
 
 let state = trackState({ version: 2, roster: [], selection: [], initialLevels: {} });
 let activeRecord = null;
@@ -1525,6 +1529,9 @@ restoreLocalState();
 restoreAfterAppUpdate();
 restoreRecordPage();
 render();
+if (!activeSlotId && !slotStore.list().length && typeof openSlotManager === 'function') {
+  openSlotManager();
+}
 /* On load, the desktop record rails of people with a seed are placed on their records first and again once the
    engine adds the forecast rows, which showed the wrong cards for a moment. The summary stays hidden until the
    engine is ready (or fails, or takes too long), so it appears once, already in place. After render(), so its
