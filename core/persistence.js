@@ -19,6 +19,7 @@ window.RiggingPersistence = (() => {
   }
 
   function create({ runtime, key, getStorage, serialize, onIssue, onRestore }) {
+    const resolveKey = () => typeof key === 'function' ? key() : key;
     function schedule() {
       if (!runtime.ready || runtime.blocked) return;
       clearTimeout(runtime.timer); runtime.timer = setTimeout(save, 150);
@@ -31,14 +32,14 @@ window.RiggingPersistence = (() => {
         if (serialized === runtime.lastSave && !runtime.issue && replace !== true) return true;
         // No tab conflict: another page's save reaches this one through the storage event (app.js), and the
         // latest write wins.
-        getStorage().setItem(key, serialized); runtime.lastSave = serialized; onIssue(); return true;
+        getStorage().setItem(resolveKey(), serialized); runtime.lastSave = serialized; onIssue(); return true;
       } catch {
         onIssue('write'); return false;
       }
     }
     function restore() {
       try {
-        runtime.lastSave = getStorage().getItem(key);
+        runtime.lastSave = getStorage().getItem(resolveKey());
         if (runtime.lastSave) onRestore(JSON.parse(runtime.lastSave));
       } catch {
         onIssue('read');

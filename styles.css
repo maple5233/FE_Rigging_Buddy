@@ -5933,3 +5933,57 @@ button.record-chip.score-excellent-record:hover,
 .record-rewind:hover { filter:brightness(1.15); }
 .record-rewind:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
 .record-rewind[aria-disabled="true"] { opacity:.5; pointer-events:none; }
+
+/* Route save slots and Savior cross-route seed picker. */
+.slot-switch-btn, .savior-pick-btn { white-space:nowrap; }
+.savior-pick-btn { border-color:var(--gold); color:var(--gold); }
+.slot-dialog { width:min(560px, 94vw); }
+.slot-hint { margin:0 0 10px; color:var(--muted); font-size:12px; line-height:1.5; }
+.slot-list { display:flex; flex-direction:column; gap:8px; max-height:240px; overflow:auto; margin-bottom:14px; }
+.slot-row { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:rgb(255 255 255 / .02); }
+.slot-row.is-active { border-color:var(--gold); background:rgb(216 195 148 / .08); }
+.slot-meta { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.slot-meta strong { font-size:14px; }
+.slot-meta small { color:var(--muted); font-size:12px; }
+.slot-badge { display:inline-block; padding:1px 6px; border-radius:4px; background:rgb(216 195 148 / .18); color:var(--gold); font-size:11px; font-weight:500; vertical-align:middle; }
+.slot-badge.muted { background:rgb(255 255 255 / .08); color:var(--muted); }
+.slot-row-actions { display:flex; flex-wrap:wrap; gap:6px; flex:none; }
+.slot-row-actions .danger-text { color:var(--red); }
+.slot-create { padding-top:10px; border-top:1px solid var(--line); }
+.slot-create h3 { margin:0 0 8px; font-size:14px; }
+.slot-name-field { display:flex; flex-direction:column; gap:4px; margin-bottom:10px; font-size:12px; color:var(--muted); }
+.slot-presets { display:flex; flex-wrap:wrap; gap:8px; }
+.slot-preset-btn { flex:1 1 88px; }
+
+.savior-picker-dialog { width:min(920px, 96vw); max-height:90vh; }
+.savior-head h2 { margin:0 0 6px; }
+.savior-body { display:grid; grid-template-columns:210px minmax(0,1fr); gap:14px; min-height:360px; max-height:66vh; }
+.savior-people { display:flex; flex-direction:column; gap:6px; overflow:auto; padding-right:4px; border-right:1px solid var(--line); }
+.savior-person-btn { display:flex; flex-direction:column; align-items:flex-start; gap:3px; width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:transparent; color:var(--ink); text-align:left; cursor:pointer; }
+.savior-person-btn.is-active { border-color:var(--gold); background:rgb(216 195 148 / .12); color:var(--gold); }
+.savior-person-btn small { color:var(--muted); font-size:11px; }
+.savior-detail { overflow:auto; padding-right:4px; }
+.savior-char-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:8px; }
+.savior-char-head h3 { margin:0; font-size:16px; }
+.savior-config { padding:10px; margin-bottom:12px; border:1px solid var(--line); border-radius:8px; background:rgb(255 255 255 / .02); }
+.savior-presets { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; font-size:12px; }
+.savior-presets button { padding:3px 8px; font-size:12px; }
+.savior-weights { display:grid; grid-template-columns:repeat(auto-fill, minmax(74px, 1fr)); gap:6px; margin-bottom:8px; }
+.savior-weights label { display:flex; flex-direction:column; gap:2px; font-size:11px; color:var(--muted); }
+.savior-weights input { width:100%; padding:4px 6px; font-size:12px; }
+.savior-eval-row { display:flex; flex-wrap:wrap; align-items:flex-end; gap:8px; }
+.savior-eval-row label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+.savior-eval-row input[type="number"] { width:72px; }
+.savior-candidates { display:flex; flex-direction:column; gap:8px; }
+.savior-candidate { padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:rgb(255 255 255 / .02); }
+.savior-cand-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
+.savior-grade { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:12px; }
+.savior-grade .grade-tier { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:6px; font-size:15px; background:rgb(216 195 148 / .18); color:var(--gold); }
+.savior-grade .grade-S { background:rgb(216 195 148 / .3); color:var(--gold); }
+.savior-grade .grade-A { background:rgb(122 199 132 / .22); color:#9ee6a7; }
+.savior-grade small { width:100%; color:var(--muted); }
+@media(width <= 760px) {
+  .savior-body { grid-template-columns:1fr; max-height:none; }
+  .savior-people { flex-direction:row; overflow-x:auto; border-right:0; border-bottom:1px solid var(--line); padding:0 0 8px; }
+  .savior-person-btn { flex:none; width:auto; min-width:110px; }
+}

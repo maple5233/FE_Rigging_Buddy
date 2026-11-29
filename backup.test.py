@@ -110,6 +110,11 @@ class BackupTests(unittest.TestCase):
         host, port, backups = server_module.parse_config(['--host', '127.0.0.1', '--port', '9002', '--backup-dir', 'custom-backups'], env)
         self.assertEqual((host, port, backups), ('127.0.0.1', 9002, (server_module.ROOT / 'custom-backups').resolve()))
 
+    def test_v3_bundle_backup_round_trip(self):
+        bundle = {'version': 3, 'activeSlotId': 'main', 'slots': [{'id': 'main', 'name': '凯伊', 'data': {'version': 2, 'roster': []}}]}
+        saved = self.request(value=bundle)['name']
+        self.assertEqual(self.request('/' + saved), bundle)
+
 
 if __name__ == '__main__':
     unittest.main()

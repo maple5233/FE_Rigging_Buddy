@@ -4,7 +4,17 @@ const characters = window.CHARACTERS;
 const M = window.RiggingModel;
 const LOCAL_STATE_KEY = `rigging-buddy:save:${new URL('.', location.href).pathname}`;
 const LOCAL_PAGE_KEY = `${LOCAL_STATE_KEY}:page`;
+const slotStore = window.RiggingSlots.create({
+  base: LOCAL_STATE_KEY,
+  local: () => localStorage,
+  session: () => sessionStorage,
+  model: M,
+  validate: raw => validate(raw)
+});
+let activeSlotId = slotStore.startId();
+const currentStateKey = () => slotStore.keyOf(activeSlotId);
 const RECORD_DRAFT_KEY = `${LOCAL_STATE_KEY}:record-draft`;
+function activeSlotEntry() { return slotStore.list().find(s => s.id === activeSlotId) || slotStore.list()[0]; }
 const trackedObjects = new WeakMap();
 let localSaveTimer, storageReady = false, storageBlocked = false, storageWarning = false, lastLocalSave = null;
 let storageIssue = '';
@@ -25,7 +35,7 @@ const persistence = window.RiggingPersistence.create({
     get lastSave() { return lastLocalSave; }, set lastSave(value) { lastLocalSave = value; },
     get timer() { return localSaveTimer; }, set timer(value) { localSaveTimer = value; }
   },
-  key: LOCAL_STATE_KEY,
+  key: currentStateKey,
   getStorage: () => localStorage,
   serialize: () => JSON.stringify(M.normalize(state)),
   onIssue: setStorageIssue,
@@ -43,7 +53,14 @@ const persistence = window.RiggingPersistence.create({
 });
 function trackState(value) { return window.RiggingPersistence.track(value, trackedObjects, scheduleLocalSave); }
 function scheduleLocalSave() { persistence.schedule(); }
-function saveLocalState(replace = false) { return persistence.save(replace); }
+function saveLocalState(replace = false) {
+  const ok = persistence.save(replace);
+  if (ok) {
+    slotStore.touch(activeSlotId, state);
+    if (state.expectationTemplates?.length) slotStore.writeSharedTemplates(state.expectationTemplates);
+  }
+  return ok;
+}
 function restoreLocalState() { persistence.restore(); }
 
 let state = trackState({ version: 2, roster: [], selection: [], initialLevels: {} });
@@ -273,12 +290,24 @@ function backupFilename() {
   const suffix = ((now.getTime() + random) % (36 ** 5)).toString(36).padStart(5, '0');
   return `Rigging-Buddy-${date}_${time}_${suffix}.json`;
 }
-function downloadBackup(text = JSON.stringify(M.normalize(state), null, 2)) {
+function serializeBackupPayload() {
+  if (typeof slotStore !== 'undefined' && slotStore?.exportBundle) {
+    return JSON.stringify(slotStore.exportBundle(activeSlotId, state), null, 2);
+  }
+  return JSON.stringify(M.normalize(state), null, 2);
+}
+function validateBackupPayload(raw) {
+  if (window.RiggingSlots?.isBundle(raw) && typeof slotStore !== 'undefined' && slotStore?.validateBundle) {
+    return slotStore.validateBundle(raw);
+  }
+  return validate(raw);
+}
+function downloadBackup(text = serializeBackupPayload()) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = backupFilename(); a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-async function exportBackup(text = JSON.stringify(M.normalize(state), null, 2)) {
+async function exportBackup(text = serializeBackupPayload()) {
   try {
     const response = await fetch('/api/backups', {method:'POST', headers:{'Content-Type':'application/json'}, body:text});
     if (!response.ok) throw Error('本地备份服务不可用');
@@ -333,11 +362,16 @@ async function showBackupList() {
       if (!response.ok) throw Error('读取备份失败');
       const text = await response.text();
       if (!dialog.open) return;
-      validate(JSON.parse(text));
+      const parsed = JSON.parse(text);
+      if (typeof window !== 'undefined' && window.RiggingSlots?.isBundle(parsed) && typeof slotStore !== 'undefined') slotStore.validateBundle(parsed);
+      else validate(parsed);
       const choice = await confirmBackupRestore();
       if (!choice || !dialog.open) return;
       if (choice === 'backup') {
-        const safety = await fetch('/api/backups', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(M.normalize(state))});
+        const safetyBody = typeof slotStore !== 'undefined' && slotStore?.exportBundle
+          ? JSON.stringify(slotStore.exportBundle(activeSlotId, state))
+          : JSON.stringify(M.normalize(state));
+        const safety = await fetch('/api/backups', {method:'POST', headers:{'Content-Type':'application/json'}, body:safetyBody});
         if (!safety.ok) throw Error('当前记录备份失败，已取消恢复');
       }
       if (!dialog.open) return;
@@ -417,7 +451,7 @@ function render() {
 }
 function renderSelect() {
   app.innerHTML =
-    `<div class="toolbar"><label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${part3Switch()}${routeSwitch()}${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button data-action="backup-list">备份列表</button><button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
+    `<div class="toolbar"><label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${part3Switch()}${routeSwitch()}${typeof slotTriggerMarkup === 'function' ? slotTriggerMarkup() : ''}${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button data-action="backup-list">备份列表</button><button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
   document.querySelector('#search').value = query;
   const searchInput = app.querySelector('#search');
   searchInput.name = 'rigging-buddy-character-search';
@@ -1142,17 +1176,66 @@ app.addEventListener('click', async e => {
   if (action === 'next' || action === 'finish') saveRecord(action === 'next');
   if (action === 'export') exportBackup();
   if (action === 'backup-list') showBackupList();
+  if (action === 'slots') { openSlotManager(); return; }
+  if (action === 'savior-pick') { void openSaviorSeedPicker(); return; }
   if (action === 'download-backup') downloadBackup();
-  if (action === 'import') document.querySelector('#import-file').click();
+  if (action === 'import') chooseImportFile();
 });
+let importAsNewSlot = false;
+function chooseImportFile({ asNewSlot = false } = {}) {
+  importAsNewSlot = asNewSlot;
+  document.querySelector('#import-file').click();
+}
+function applyLoadedSlotData(data, nextId) {
+  activeSlotId = nextId;
+  clearRowSelection(); editingCharacters.clear(); activeRecord = null; query = '';
+  clearDrag(); clearRecordDraft(); seedMessages.clear();
+  const shared = slotStore.readSharedTemplates();
+  if (shared.length && !data.expectationTemplates?.length) data.expectationTemplates = M.copy(shared);
+  state = trackState(data);
+  page = visibleRoster().length ? 'summary' : state.selection.length ? 'levels' : 'select';
+  lastLocalSave = null;
+  render();
+  saveLocalState(true);
+  window.scrollTo(0, 0);
+}
+function switchToSlot(id, { saveCurrent = true } = {}) {
+  if (id === activeSlotId) return true;
+  if (saveCurrent) saveLocalState(true);
+  const slot = slotStore.list().find(s => s.id === id);
+  if (!slot) return false;
+  slotStore.activate(id);
+  const loaded = slotStore.readSlotData(id) || window.RiggingSlots.blankState(slot.preset);
+  applyLoadedSlotData(loaded, id);
+  notify(`已切换到存档「${slot.name}」`);
+  return true;
+}
+function createSlotAndSwitch(presetKey, customName = '') {
+  saveLocalState(true);
+  const created = slotStore.add({
+    presetKey,
+    name: customName,
+    seedMeta: { people: visibleRoster().length }
+  });
+  applyLoadedSlotData(created.data, created.id);
+  return created;
+}
 let importRequest = 0;
 async function importFile(file) {
   if (!file) return;
+  const asNewSlot = importAsNewSlot;
+  importAsNewSlot = false;
   const request = ++importRequest;
-  let data;
+  let parsed, data = null, isBundle = false;
   try {
     if (file.size > M.limits.fileBytes) { notify('备份超过 10 MB，请选择较小文件'); return; }
-    data = validate(JSON.parse(await file.text()));
+    parsed = JSON.parse(await file.text());
+    if (window.RiggingSlots?.isBundle(parsed)) {
+      slotStore.validateBundle(parsed);
+      isBundle = true;
+    } else {
+      data = validate(parsed);
+    }
   } catch {
     if (request === importRequest) notify('备份无效，原记录未改动');
     return;
@@ -1160,6 +1243,29 @@ async function importFile(file) {
     document.querySelector('#import-file').value = '';
   }
   if (request !== importRequest) return;
+  if (isBundle) {
+    clearTimeout(localSaveTimer);
+    try {
+      const result = slotStore.importBundle(parsed);
+      applyLoadedSlotData(result.activeData, result.activeId);
+      notify(`已恢复多路线备份（共 ${result.slots.length} 个存档槽）`);
+    } catch {
+      notify('恢复多路线备份失败，原记录未改动');
+    }
+    return;
+  }
+  if (asNewSlot) {
+    saveLocalState(true);
+    try {
+      const baseName = String(file.name || '').replace(/\.json$/i, '').slice(0, 40) || '导入存档';
+      const created = slotStore.add({ name: baseName, data, seedMeta: { people: visibleRoster().length } });
+      applyLoadedSlotData(created.data, created.id);
+      notify(`已导入为新存档槽「${created.name}」`);
+    } catch (error) {
+      notify(error.message || '导入为新存档失败');
+    }
+    return;
+  }
   // Retain the original nodes as well as data, including unfinished form input.
   const previous = { state, page, activeRecord, query, editing: [...editingCharacters],
     selected: [...rowSelection], selectionAnchor, selectionPage, multiSelectMode,
@@ -1468,7 +1574,7 @@ function applyFollowedSave() {
   followedSave = null;
   // Take what is stored now: if this page wrote after the other one, its own save is already the latest.
   let serialized;
-  try { serialized = localStorage.getItem(LOCAL_STATE_KEY); } catch { return; }
+  try { serialized = localStorage.getItem(currentStateKey()); } catch { return; }
   if (serialized === null || serialized === lastLocalSave) return;
   const scrollY = window.scrollY;
   parkInlineEdit();
@@ -1483,7 +1589,7 @@ function settleFollowedPage() {
   if (page === 'levels' && !state.selection.length) page = visibleRoster().length ? 'summary' : 'select';
 }
 window.addEventListener('storage', e => {
-  if (e.key !== LOCAL_STATE_KEY || e.storageArea !== localStorage || e.newValue === null) return;
+  if (e.key !== currentStateKey() || e.storageArea !== localStorage || e.newValue === null) return;
   followedSave = e.newValue;
   applyFollowedSave();
 });

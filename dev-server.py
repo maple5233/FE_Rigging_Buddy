@@ -63,7 +63,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not 0 < size <= MAX_BYTES:
                 raise ValueError('备份须小于 10 MB')
             data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict) or data.get('version') not in (1, 2) or not isinstance(data.get('roster'), list):
+            valid_single = isinstance(data, dict) and data.get('version') in (1, 2) and isinstance(data.get('roster'), list)
+            valid_bundle = isinstance(data, dict) and data.get('version') == 3 and isinstance(data.get('slots'), list) and len(data.get('slots')) > 0
+            if not (valid_single or valid_bundle):
                 raise ValueError('备份格式无效')
             BACKUPS.mkdir(parents=True, exist_ok=True)
             name = f"Rigging-Buddy-{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex[:8]}.json"
