@@ -111,7 +111,9 @@ function openQueueRow(b) {
     status.autoPending = true;
     status.signature = '';
     window.RiggingSeed.cycleRowStatus(state, item, c, index);
+    holdProcessedCard(item,true,index,item.seed.rows?.[index]?.status || 'normal');
     returnToSummary();
+    refocusVisibleRecord(id,b);
     return true;
   }
   const draft = takeRecordDraft(id, undefined, index) || window.RiggingSeed.rowDraft(state, item, c, index);
@@ -119,4 +121,119 @@ function openQueueRow(b) {
   activeRecord = draft;
   page = 'record'; render(); window.scrollTo(0, 0);
   return true;
+}
+
+async function restartCharacterRecording(id) {
+  const item = state.roster.find(entry=>entry.id===id);
+  if (!item) return;
+  const seed = window.RiggingSeed, actions = window.RiggingActions;
+  if (item.seed && !seed.ready()) {
+    try { await seed.load(seedVersion()); } catch { notify('成长数据读取失败，请稍后重试'); return; }
+  }
+  const forecast = seed.queueRows(state,item,char(id));
+  const last = forecast.filter(row=>row.status==='upgraded').at(-1);
+  const current = M.currentLevel(item);
+  const profession = last?.profession ?? actions.currentProfession(state,item);
+  const ride = last ? last.ride : actions.storedRide(state,id,window.PROFESSIONS.mountOf[profession]);
+  const rule = M.copy(M.ruleAt(item,M.nextSeq(item)+(last ? last.index+1 : 0)));
+  const snapshot = JSON.stringify(item);
+  const level = await new Promise(resolve=>{
+    const dialog=document.createElement('dialog'); dialog.className='app-dialog restart-character-dialog';
+    dialog.setAttribute('aria-label',`${char(id).name}重新记录`);
+    dialog.innerHTML=`<h2>${escapeValue(char(id).name)} · 重新记录</h2><p>先备份，再清除这个人的种子、预测标记和已录加点；保留职业、坐骑、属性期望及已解锁职业。</p><form><label>游戏中的当前等级<input type="number" name="level" min="1" max="99" value="${current>=1?current:''}" required></label><p class="muted">默认计入已标记「已升级」的预测，请以游戏当前等级为准。</p><div class="choice-actions"><button type="button" data-cancel>返回</button><button type="submit" class="primary">备份并重新记录</button></div></form>`;
+    let chosen=null;
+    dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+    dialog.querySelector('form').onsubmit=event=>{
+      event.preventDefault();
+      const value=Number(dialog.querySelector('[name="level"]').value);
+      if(!Number.isInteger(value)||value<1||value>99)return;
+      chosen=value;dialog.close();
+    };
+    dialog.addEventListener('close',()=>{retireDialog(dialog);resolve(chosen);},{once:true});
+    document.body.append(dialog);dialog.showModal();
+  });
+  if(level===null)return;
+  const unchanged=()=>state.roster.find(entry=>entry.id===id)===item && JSON.stringify(item)===snapshot;
+  if(!unchanged()){notify('记录已发生变化，请重新打开「重新记录」');return;}
+  try {
+    const response=await fetch('/api/backups',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(M.normalize(state),null,2)});
+    if(!response.ok) throw Error('备份失败');
+    const backup=await response.json();
+    if(typeof backup.name!=='string'||!backup.name.endsWith('.json')) throw Error('备份确认无效');
+  } catch { notify('项目备份未成功，已取消重新记录，原记录保留'); return; }
+  if(!unchanged()){notify('记录已发生变化，已保留原记录，请重试');return;}
+  clearProcessedCardHolds(item);
+  actions.restartCharacter(state,item,{level,profession,ride,rule});
+  seedMessages.delete(id); dismissedSeedMessages.delete(id); forecastLengths.delete(id); expandedJournals.delete(id); editingCharacters.delete(id);
+  if(heldRecordDraft?.draft?.id===id) clearRecordDraft();
+  activeRecord=null;page='summary';render();saveLocalState();
+  notify(`${char(id).name}已从 LV ${level} 重新开始记录`);
+}
+
+const rewindingCharacters = new Set();
+async function rewindCharacterProgress(control) {
+  const id=control.dataset.rewind, item=state.roster.find(entry=>entry.id===id);
+  if (!item || rewindingCharacters.has(id)) return;
+  const index=Number(control.dataset.rewindIndex), queued=control.dataset.rewindQueue==='true';
+  const target=queued ? item.seed?.rows?.[index] : item.records[index];
+  if(!Number.isInteger(index)||index<0||!target||!['upgraded','skipped'].includes(target.status))return;
+  rewindingCharacters.add(id);control.setAttribute('aria-disabled','true');
+  try {
+    const body=JSON.stringify(M.normalize(state),null,2), snapshot=JSON.stringify(item);
+    const unchanged=()=>page==='summary' && state.roster.find(entry=>entry.id===id)===item && JSON.stringify(item)===snapshot;
+    try {
+      const response=await fetch('/api/backups',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      if(!response.ok)throw Error('备份失败');
+      const backup=await response.json();
+      if(typeof backup.name!=='string'||!backup.name.endsWith('.json'))throw Error('备份确认无效');
+    } catch { notify('备份未成功，已取消回档，原记录保留');return; }
+    if(!unchanged()){notify('记录已发生变化，已取消本次回档，请重试');return;}
+    if(!window.RiggingActions.rewindProgress(item,index,queued))return;
+    clearProcessedCardHolds(item);
+    if(heldRecordDraft?.draft?.id===id)clearRecordDraft();
+    seedMessages.delete(id);dismissedSeedMessages.delete(id);
+    renderSummary();saveLocalState();
+    notify(`${char(id).name}已回档，当前 LV ${M.currentLevel(item)}；后续处理标记已撤销`);
+  } finally { rewindingCharacters.delete(id);control.removeAttribute('aria-disabled'); }
+}
+
+async function editCurrentLevel(id) {
+  const item=state.roster.find(entry=>entry.id===id);
+  if(!item)return;
+  if(item.seed&&!window.RiggingSeed.ready()) {
+    try { await window.RiggingSeed.load(seedVersion()); } catch {notify('成长数据读取失败，请重试');return;}
+    if(state.roster.find(entry=>entry.id===id)!==item||page!=='summary')return;
+  }
+  const upgrades=M.currentLevel({...item,initialLevel:1})-1,current=M.currentLevel(item),snapshot=JSON.stringify(item);
+  if(upgrades>=99){notify('升级标记超出等级范围，请先检查已处理记录');return;}
+  const dialog=document.createElement('dialog');dialog.className='app-dialog restart-character-dialog current-level-dialog';
+  dialog.setAttribute('aria-label',`校正${char(id).name}当前等级`);
+  dialog.innerHTML=`<h2>${escapeValue(char(id).name)} · 校正当前等级</h2><p>校正等级对应关系；保留种子、加点和处理标记。历史等级随初始等级平移，后续预测按新等级计算。</p><form><label>游戏中的当前等级<input type="number" name="level" min="${upgrades+1}" max="99" step="1" value="${current??''}" required aria-describedby="current-level-preview"></label><p id="current-level-preview" class="muted" aria-live="polite"></p><div class="choice-actions"><button type="button" data-cancel>取消</button><button type="submit" class="primary">保存校正</button></div></form>`;
+  const input=dialog.querySelector('input'),preview=dialog.querySelector('#current-level-preview'),submit=dialog.querySelector('[type="submit"]');
+  const update=()=>{
+    const level=input.value===''?NaN:Number(input.value),initial=level-upgrades;
+    const valid=Number.isInteger(level)&&level<=99&&initial>=1;
+    submit.disabled=!valid;
+    preview.textContent=valid?`初始等级：${item.initialLevel??'暂无'} → ${initial}；已标记升级 ${upgrades} 次。`:`请输入 ${upgrades+1} 至 99 的整数等级。`;
+  };
+  input.addEventListener('input',update);dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+  dialog.querySelector('form').onsubmit=event=>{
+    event.preventDefault();update();if(submit.disabled)return;
+    if(state.roster.find(entry=>entry.id===id)!==item||JSON.stringify(item)!==snapshot){notify('记录已发生变化，请重新打开校正');dialog.close();return;}
+    const forecast=window.RiggingSeed.queueRows(state,item,char(id));
+    try {window.RiggingActions.setCurrentLevel(item,Number(input.value));} catch(error){preview.textContent=error.message;return;}
+    const after=window.RiggingSeed.queueRows(state,item,char(id),forecast.length);
+    // Crossing a growth threshold must not rewrite already observed outcomes.
+    for(const row of forecast) {
+      if(!['upgraded','skipped'].includes(row.status))continue;
+      const next=after[row.index];
+      if(!next||JSON.stringify([row.stats,row.plus2])===JSON.stringify([next.stats,next.plus2]))continue;
+      const saved=(item.seed.rows??={})[row.index]??={};saved.stats=[...row.stats];
+      if(row.plus2.length)saved.plus2=[...row.plus2];else delete saved.plus2;
+    }
+    clearProcessedCardHolds(item);dialog.close();renderSummary();saveLocalState();
+    app.querySelector(`[data-edit-current-level="${id}"]`)?.focus({preventScroll:true});
+    notify(`${char(id).name}当前等级已校正为 LV ${M.currentLevel(item)}`);
+  };
+  dialog.addEventListener('close',()=>retireDialog(dialog),{once:true});document.body.append(dialog);update();dialog.showModal();input.focus();input.select();
 }

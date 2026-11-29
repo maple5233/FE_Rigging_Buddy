@@ -480,6 +480,12 @@ function choiceDialog(question, choices, description = '') {
 function draftRule(d) { return window.RiggingActions.draftRule(state, d); }
 function newRecordDraft(id) { return window.RiggingActions.newRecordDraft(state, id); }
 
+function scoreBadge(rule, stats, plus2, ranking) {
+  const score = M.scoreResult(rule, stats, plus2);
+  const random = window.RiggingSeed.growthRank(rule, ranking, stats, plus2);
+  return score ? `<small class="score-badge score-${score.grade}">${score.percentage}%点数<span class="random-score" title="${random === null ? '成长条件不完整或数据尚未读取，暂时无法计算排位。' : '以实际加点得分，对照同角色、同职业、同坐骑及友好度、同等级和篇章的 2,000 个样本排名；同分取中间排位，越高越好。'}">${random === null ? '—' : random}%排位</span></small>` : '';
+}
+
 function recordExpectationMarkup() {
   const rule = draftRule(activeRecord);
   return rule ? ruleMarkup(rule) : `<p class="rule-default">${defaultRuleText}</p>`;
@@ -502,6 +508,7 @@ function applyDraftRating(d) {
 
 function ruleMarkup(rule, depth = 0) {
   if (!rule) return '<p class="rule-default">使用默认判定</p>';
+  if (rule.type === 'score') return `<div class="score-description"><p>${STATS.filter(stat => rule.weights[stat]).map(stat => `${stat} × ${rule.weights[stat]}`).join(' · ')}</p><p>欠佳 &lt; ${rule.satisfied} 分 · 合格 ≥ ${rule.satisfied} 分 · 优秀 ≥ ${rule.excellent} 分</p></div>`;
   if (rule.type === 'stat') return `<span>${escapeValue(rule.stat)}提升</span>`;
   if (rule.type === 'total') return `<span>总点数${{gt:'大于',gte:'至少',lt:'少于',lte:'至多'}[rule.op]} ${rule.value} 点</span>`;
   if (rule.type === 'not') return `<div class="rule-description depth-${depth % 3}"><b>不满足以下条件</b>${ruleMarkup(rule.child, depth+1)}</div>`;
@@ -509,6 +516,7 @@ function ruleMarkup(rule, depth = 0) {
 }
 function ruleSummary(rule) {
   if (!rule) return '未设置';
+  if (rule.type === 'score') return `属性评分 · 合格 ≥ ${rule.satisfied} · 优秀 ≥ ${rule.excellent}`;
   if (rule.type === 'stat') return `${rule.stat}提升`;
   if (rule.type === 'total') return `总点数 ${{gt:'>',gte:'≥',lt:'<',lte:'≤'}[rule.op]} ${rule.value}`;
   if (rule.type === 'not') return '排除指定条件';
@@ -557,40 +565,7 @@ async function saveExpectations(ids, rule) {
     return true;
   }
   const items = visibleRoster().filter(i => ids.includes(i.id));
-  const history = items.flatMap(item => M.live(item).map(record => ({ item, record })));
-  const ratingChanges = record => {
-    const result = M.evaluate(rule, record.stats);
-    return result === null ? !record.ratingPending : !!record.ratingPending || result !== record.happy;
-  };
-  const changesHistory = history.some(({ item, record }) =>
-    JSON.stringify(M.ruleAt(item, record.seq)) !== JSON.stringify(rule) || record.ratingSource === 'auto' && ratingChanges(record));
-  let scope = 'future';
-  let overwrite = false;
-  // No live history, or the same effective history: there is nothing to decide.
-  if (changesHistory) {
-    const records = history.map(({ record }) => record);
-    const automatic = records.filter(record => record.ratingSource === 'auto');
-    const protectedRecords = records.filter(record => record.ratingSource !== 'auto');
-    const conflicts = protectedRecords.filter(ratingChanges);
-    const sourceLabel = records => {
-      const manual = records.some(record => record.ratingSource === 'manual');
-      const legacy = records.some(record => record.ratingSource !== 'manual');
-      return manual && legacy ? '手动及旧存档评价' : manual ? '手动评价' : '旧存档评价';
-    };
-    const protectedLabel = sourceLabel(protectedRecords);
-    const historyDescription = '历史和今后记录均使用新规则。' +
-      (automatic.length ? '历史自动评价重算。' : '') +
-      (protectedRecords.length ? `${protectedLabel}保留。` : '');
-    const answer = await choiceDialog('属性期望应用范围', [
-      {value:'future',label:'仅今后的记录',description:'从下一条记录起使用新规则，历史规则和评价不变。'},
-      {value:'history',label:protectedRecords.length ? `包含历史，保留${protectedLabel}` : '包含历史记录',description:historyDescription},
-      ...(conflicts.length ? [{value:'replace',label:'包含历史，重算全部评价',description:`历史和今后记录均使用新规则；所有历史评价重算，其中 ${conflicts.length} 条${sourceLabel(conflicts)}将改变。`}] : [])
-    ], '将保存当前属性期望。请选择是否将新规则同时用于已有记录。');
-    if (!['future','history','replace'].includes(answer)) return false;
-    scope = answer === 'future' ? 'future' : 'history';
-    overwrite = answer === 'replace';
-  }
-  window.RiggingActions.setExpectations(items, rule, scope === 'history', overwrite);
+  window.RiggingActions.setExpectations(items, rule, false, false);
   if(draft && activeRecord===draft && JSON.stringify(draftRule(draft))!==previousRule) {
     applyDraftRating(draft);
   }
@@ -673,12 +648,14 @@ function openExpectationEditor(ids, initialRule) {
 
 function openRuleEditor({ title, subtitle, initialRule, mixed, hasSource, templateName, namePlaceholder, onSave, onDelete, afterSave, parent }) {
   let rule = M.copy(initialRule);
+  let conditionDraft = rule?.type === 'score' ? null : M.copy(rule);
+  let scoreDraft = rule?.type === 'score' ? M.copy(rule) : M.scorePreset();
   const isTemplate = templateName !== undefined;
   const dialog = document.createElement('dialog'); dialog.className = 'app-dialog expectation-dialog editor-dialog';animateMobilePickerClose(dialog);
   const titleId = isTemplate ? 'expectation-template-editor-title' : 'expectation-editor-title';
   dialog.setAttribute('aria-labelledby', titleId);
   const nameField = isTemplate ? `<label class="expectation-field">模板名称<input data-template-name maxlength="${M.templateNameLimit}" placeholder="${escapeValue(namePlaceholder)}" value="${escapeValue(templateName)}"></label>` : '';
-  dialog.innerHTML = `<header class="expectation-header"><div><h2 id="${titleId}">${title}</h2>${subtitle ? `<p>${escapeValue(subtitle)}</p>` : ''}</div>${isTemplate ? '' : expectationToolButtons}</header><div class="expectation-body">${nameField}<p class="muted">${defaultRuleText} 自定义条件满足时判为满意，否则不满意。</p>${mixed ? '<p class="mixed-note">这些人物的设置不同，保存会统一替换。</p>' : ''}<div ${isTemplate ? '' : 'id="rule-editor"'} data-rule-editor></div><p class="editor-error" role="alert"></p><details class="rule-preview"><summary>规则预览</summary><div></div></details></div><footer>${isTemplate ? onDelete ? '<button class="danger" data-delete-rule>删除模板</button>' : '' : '<button data-reset-rule>恢复默认</button>'}<button data-close autofocus>返回</button><button class="primary" data-save-rule>${isTemplate ? '保存模板' : '保存期望'}</button></footer>`;
+  dialog.innerHTML = `<header class="expectation-header"><div><h2 id="${titleId}">${title}</h2>${subtitle ? `<p>${escapeValue(subtitle)}</p>` : ''}</div>${isTemplate ? '' : expectationToolButtons}</header><div class="expectation-body">${nameField}<p class="muted">评分按实际提升点数乘以属性权重求和，+2 计两份；合格及以上自动判为满意。也可继续使用原有条件组合。</p>${isTemplate ? '' : '<p class="muted expectation-scope-note">保存后仅今后生效：之后新增的记录和预测评分使用新期望，已有记录保留原规则和评价。</p>'}<div class="score-modes" role="group" aria-label="期望方式"><button data-rule-mode="score">属性评分</button><button data-rule-mode="conditions">条件组合</button></div>${mixed ? '<p class="mixed-note">这些人物的设置不同，保存会统一替换。</p>' : ''}<div ${isTemplate ? '' : 'id="rule-editor"'} data-rule-editor></div><p class="editor-error" role="alert"></p><details class="rule-preview"><summary>规则预览</summary><div></div></details></div><footer>${isTemplate ? onDelete ? '<button class="danger" data-delete-rule>删除模板</button>' : '' : '<button data-reset-rule>恢复默认</button>'}<button data-close autofocus>返回</button><button class="primary" data-save-rule>${isTemplate ? '保存模板' : '保存期望'}</button></footer>`;
   const error = dialog.querySelector('.editor-error');
   function nodeAt(path) { return path ? path.split('.').reduce((n,key)=>n[key],rule) : rule; }
   function replace(path, value) {
@@ -699,19 +676,43 @@ function openRuleEditor({ title, subtitle, initialRule, mixed, hasSource, templa
     return usedStats(group,group.children[Number(parts[index+1])]);
   }
   function editor(node,path='',depth=0) {
+    if (node.type === 'score') return scoreEditor(node);
     const action = `<button class="rule-remove" data-remove="${path}" aria-label="删除此条件">移除</button>`;
     if (node.type==='stat') return `<div class="rule-leaf" data-path="${path}"><select data-field="stat" aria-label="属性">${options(STATS.map(s=>[s,s,s!==node.stat&&unavailableStats(path).has(s)]),node.stat)}</select><span>提升</span><button data-negate="${path}">取反</button>${action}</div>`;
     if (node.type==='total') return `<div class="rule-leaf" data-path="${path}"><span>总点数</span><select data-field="op" aria-label="比较方式">${options([['gt','大于'],['gte','大于等于'],['lt','小于'],['lte','小于等于']],node.op)}</select><select data-field="value" aria-label="期望点数">${options(Array.from({length:10},(_,n)=>[String(n),String(n)]).filter(([v])=>!(node.op==='gt'&&v==='9')&&!(node.op==='lt'&&v==='0')),String(node.value))}</select><button data-negate="${path}">取反</button>${action}</div>`;
     if (node.type==='not') return `<div class="rule-group depth-${depth%3}" data-path="${path}"><div class="rule-group-head"><b>非 · 不满足</b><button data-unnegate="${path}">取消取反</button>${action}</div>${editor(node.child,path?`${path}.child`:'child',depth+1)}</div>`;
     return `<div class="rule-group depth-${depth%3}" data-path="${path}"><div class="rule-group-head"><select data-field="type" aria-label="组合方式">${options([['all','与 · 全部满足'],['any','或 · 任一满足']],node.type)}</select><button data-negate="${path}">取反</button>${action}</div>${node.children.map((n,i)=>editor(n,`${path?path+'.':''}children.${i}`,depth+1)).join('')}<div class="rule-add"><select data-add="${path}" aria-label="添加条件"><option value="">＋ 添加条件</option><option value="stat">属性提升</option><option value="total">总点数</option><option value="all">条件组</option></select></div></div>`;
   }
+  function scoreEditor(node) {
+    return `<div class="score-editor"><div class="score-presets" role="group" aria-label="评分预设">${[['physical','物理'],['magic','魔法'],['mixed','双刀'],['shield','物理盾'],['dual','双防·物'],['dualMagic','双防·魔']].map(([value,label]) => `<button data-score-preset="${value}">${label}</button>`).join('')}</div><div class="score-weights">${STATS.map(stat => `<label>${stat}<input type="number" min="0" max="100" step="0.5" data-weight="${stat}" aria-label="${stat}权重" value="${node.weights[stat] || 0}"></label>`).join('')}</div><div class="score-thresholds"><label><span>合格分<small data-score-reference="satisfied"></small></span><input aria-label="合格分" type="number" min="0.5" max="1800" step="0.5" data-threshold="satisfied" value="${node.satisfied}"></label><label><span>优秀分<small data-score-reference="excellent"></small></span><input aria-label="优秀分" type="number" min="0.5" max="1800" step="0.5" data-threshold="excellent" value="${node.excellent}"></label></div><p class="muted">权重为 0 的属性不计分。分数表示你的培养偏好，不是自然成长概率。</p></div>`;
+  }
+  function updateScoreReferences() {
+    if (rule?.type !== 'score') return;
+    const reference = M.scoreReference(rule.weights);
+    dialog.querySelectorAll('[data-score-reference]').forEach(label => {
+      label.textContent = `（参考：${reference?.[label.dataset.scoreReference] ?? '—'}）`;
+    });
+  }
+  dialog.addEventListener('input', event => {
+    const input = event.target;
+    if (!input.matches('[data-weight],[data-threshold]')) return;
+    const value = input.value === '' ? NaN : Number(input.value);
+    if (input.dataset.weight) rule.weights[input.dataset.weight] = value;
+    else rule[input.dataset.threshold] = value;
+    updateScoreReferences();
+    hasSource = true;
+    try { M.validRule(rule); error.textContent = ''; dialog.querySelector('.rule-preview div').innerHTML = ruleMarkup(rule); }
+    catch (failure) { error.textContent = failure.message; }
+  });
   function draw() {
     closeStyledSelect();
     const focused = document.activeElement;
     const focusPath = focused?.closest('[data-path]')?.dataset.path;
     const focusField = focused?.dataset.field || (focused?.classList.contains('select-trigger') ? focused.previousElementSibling?.dataset.field : undefined);
     const focusAdd = focused?.classList.contains('select-trigger') ? focused.previousElementSibling?.dataset.add : undefined;
-    dialog.querySelector('[data-rule-editor]').innerHTML = rule ? editor(rule) + '<button class="wrap-rule" data-wrap>将当前规则放入新条件组</button>' : `<div class="rule-empty"><p>${isTemplate ? '尚未设置条件' : '未设置，使用默认判定'}</p><button data-enable class="primary">设置条件</button></div>`;
+    dialog.querySelector('[data-rule-editor]').innerHTML = rule ? editor(rule) + (rule.type === 'score' ? '' : '<button class="wrap-rule" data-wrap>将当前规则放入新条件组</button>') : `<div class="rule-empty"><p>${isTemplate ? '尚未设置条件' : '未设置，使用默认判定'}</p><button data-enable class="primary">设置条件</button></div>`;
+    updateScoreReferences();
+    dialog.querySelectorAll('[data-rule-mode]').forEach(button => { button.setAttribute('aria-pressed', String((rule?.type === 'score') === (button.dataset.ruleMode === 'score'))); });
     dialog.querySelector('.rule-preview div').innerHTML=ruleMarkup(rule);
     const size = M.ruleSize(rule);
     refreshTools?.();
@@ -789,7 +790,11 @@ function openRuleEditor({ title, subtitle, initialRule, mixed, hasSource, templa
   dialog.addEventListener('click',async e=>{
     const b=e.target.closest('button');if(!b||saving)return;
     if(b.hasAttribute('data-close')){dialog.close();return;}
-    if(b.hasAttribute('data-enable'))rule={type:'all',children:[{type:'stat',stat:'力量'}]};
+    if(b.dataset.ruleMode) {
+      if (rule?.type === 'score') scoreDraft = M.copy(rule); else conditionDraft = M.copy(rule);
+      rule = M.copy(b.dataset.ruleMode === 'score' ? scoreDraft : conditionDraft);
+    } else if(b.dataset.scorePreset) rule = M.scorePreset(b.dataset.scorePreset);
+    else if(b.hasAttribute('data-enable'))rule={type:'all',children:[{type:'stat',stat:'力量'}]};
     else if(b.hasAttribute('data-reset-rule'))rule=null;
     else if(b.hasAttribute('data-wrap')) { if(!acceptEdit(()=>rule={type:'all',children:[rule]}))return; }
     else if(b.hasAttribute('data-negate')) { if(!acceptEdit(()=>replace(b.dataset.negate,{type:'not',child:nodeAt(b.dataset.negate)})))return; }

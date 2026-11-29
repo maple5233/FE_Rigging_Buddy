@@ -18,6 +18,10 @@
   };
   // Display state for this visit only: never saved, reset when step 3 is left.
   let sortMode = false, settingsOpen = false, nav = null, largeTitle = null, frame = 0;
+  const BOARD_ROWS_KEY = 'rigging-buddy:board-rows';
+  let boardRows;
+  try { boardRows = Number(localStorage.getItem(BOARD_ROWS_KEY)); } catch { /* Optional layout preference. */ }
+  if (![1,2].includes(boardRows)) boardRows = innerWidth >= 850 ? 2 : 1;
   const columnScroll = new Map();
   let boardScroll = 0;
   /* Where the board stood, kept for this tab only (sessionStorage), so a refresh reopens each column where it
@@ -95,6 +99,8 @@
       if (back) leading.push(proxy(back, { label: '记录', icon: ICONS.back, kind: 'm-back', aria: '返回升级记录' }));
       const undo = find('.toolbar [data-action="undo-delete"]');
       if (undo) trailing.push(proxy(undo));
+      const backups = find('.toolbar [data-action="backup-list"]');
+      if (backups) trailing.push(proxy(backups));
       const restore = find('.toolbar [data-action="import"]');
       if (restore) trailing.push(proxy(restore));
     } else if (page === 'levels') {
@@ -102,7 +108,7 @@
       if (back) leading.push(proxy(back, { label: '选择', icon: ICONS.back, kind: 'm-back', aria: '返回选择人物' }));
     } else if (page === 'summary') {
       leading.push(local('sort', { label: sortMode ? '完成' : '排序', kind: sortMode ? 'strong' : '', aria: sortMode ? '完成排序' : '调整人物顺序', pressed: sortMode }));
-      trailing.push(local('settings', { label: '显示设置', icon: ICONS.settings, kind: 'icon', aria: '剧情范围、路线与兵种推荐范围', pressed: settingsOpen }));
+      trailing.push(local('settings', { label: '显示设置', icon: ICONS.settings, kind: 'icon', aria: '剧情范围、推荐范围与人物布局', pressed: settingsOpen }));
       const add = find('.summary-actions [data-action="select"]');
       if (add) trailing.push(proxy(add, { icon: ICONS.add, kind: 'icon', aria: '添加人物' }));
       trailing.push(local('more', { label: '更多', icon: ICONS.more, kind: 'icon', aria: '备份与更多操作' }));
@@ -247,140 +253,65 @@
       if (rail) columnScroll.set(journal.dataset.sortId, rail.scrollTop);
     });
   }
-  /* ---------- Step 3: folding marked cards in a column ----------
-     The mobile form of the desktop record rail (ui/summary-rails.js), turned on its side: for the people the
-     desktop folds (compactRecords), the column rests with its last 已升级/已跳过 card at the top of the card area;
-     the cards before it are above, a scroll up away. It moves there as soon as the marks change (no 1s wait:
-     the desktop waits for the pointer to leave, a finger has already lifted), and comes back 5s after the user scrolls it away. Other people keep
-     whatever position they were read at. */
-  const RAIL_RETURN = 5000;
-  /* Column moves: long enough to be seen (iOS animates a scroll-to in about 0.3s), growing only with the log of
-     the distance, so a long trip is not much slower than a short one — it simply moves faster in the middle.
-     The curve starts slowly so the eye catches the column setting off, then runs and settles briefly. */
-  const railDuration = distance => Math.min(600, 300 + 90 * Math.log2(1 + distance / 300));
-  // cubic-bezier(.45, 0, .15, 1), solved for y at time t.
-  function railEase(t) {
-    const x1 = .45, x2 = .15, curve = (a, b, u) => 3 * a * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + u ** 3;
-    let lo = 0, hi = 1, u = t;
-    for (let i = 0; i < 20; i++) { u = (lo + hi) / 2; if (curve(x1, x2, u) < t) lo = u; else hi = u; }
-    return curve(0, 1, u);
-  }
-  const railInfo = new WeakMap();
-  const recordCounts = new Map();
-  let boardShown = false;
-  function rail$(rail) {
-    if (!railInfo.has(rail)) railInfo.set(rail, { marks: null, frame: 0, timer: 0, set: -1, touching: false });
-    return railInfo.get(rail);
-  }
-  function personOf(rail) { return state.roster.find(item => item.id === rail.closest('.journal')?.dataset.sortId); }
-  function folds(rail) { const item = personOf(rail); return Boolean(item) && compactRecords(item); }
-  function markSignature(rail) {
-    return [...rail.querySelectorAll('.record-chip')].map(chip => chip.matches('.upgraded,.skipped') ? `${chip.dataset.queue ? 'q' : ''}${chip.dataset.index}` : '').filter(Boolean).join('|');
-  }
-  // How far down a card sits in its column's scroll area, its top meeting the area's top padding. The rail's
-  // box includes its top border (clientTop), which is not scrolled content: leaving it in put a marked first
-  // card 1px above where it rests unmarked.
-  function cardOffset(rail, chip) {
-    return rail.scrollTop + chip.getBoundingClientRect().top - rail.getBoundingClientRect().top - rail.clientTop - (parseFloat(getComputedStyle(rail).paddingTop) || 0);
-  }
-  function restingTop(rail) {
-    const marked = [...rail.querySelectorAll('.record-chip.upgraded,.record-chip.skipped')].pop();
-    return marked ? cardOffset(rail, marked) : 0;
-  }
-  function stopColumn(rail) {
-    const info = rail$(rail);
-    cancelAnimationFrame(info.frame); info.frame = 0;
-    clearTimeout(info.timer); info.timer = 0;
-  }
-  function scrollColumn(rail, target, animate = true) {
-    const info = rail$(rail);
-    stopColumn(rail);
-    target = Math.round(Math.max(0, Math.min(target, rail.scrollHeight - rail.clientHeight)));
-    const from = rail.scrollTop;
-    if (!animate || Math.abs(target - from) < 1 || !motionAllowed()) { rail.scrollTop = info.set = target; return; }
-    const start = performance.now(), duration = railDuration(Math.abs(target - from));
-    const tick = now => {
-      const t = Math.min(1, (now - start) / duration);
-      rail.scrollTop = info.set = Math.round(from + (target - from) * railEase(t));
-      info.frame = t < 1 ? requestAnimationFrame(tick) : 0;
-    };
-    info.frame = requestAnimationFrame(tick);
-  }
-  // Back to rest once the user has left the column alone for 5s; a finger on it or a scroll restarts the wait.
-  function scheduleColumnReturn(rail) {
-    const info = rail$(rail);
-    clearTimeout(info.timer);
-    info.timer = setTimeout(() => {
-      info.timer = 0;
-      if (!rail.isConnected || info.touching || !board()?.contains(rail)) return;
-      scrollColumn(rail, restingTop(rail));
-    }, RAIL_RETURN);
-  }
-  // A freshly shown board (first visit, back from the upgrade page, or out of a list mode) and every page update.
-  function settleBoard() {
-    const host = board();
-    const fresh = !boardShown;
-    boardShown = Boolean(host);
-    if (!host) return;
-    host.querySelectorAll('.journal').forEach(journal => {
-      const rail = journal.querySelector('.records');
-      if (!rail) return;
-      const info = rail$(rail), id = journal.dataset.sortId, item = personOf(rail);
-      const marks = markSignature(rail), count = item ? M.live(item).length : 0;
-      /* A seeded person's forecast cards (and their marks) appear only once the seed engine has loaded, a moment
-         after the page. Until then the column is not really placed: its marks changing then is the page loading,
-         not the user, so it is placed again at once rather than animated there. */
-      const waiting = Boolean(item?.seed) && !window.RiggingSeed.ready();
-      const loaded = info.waiting && !waiting;
-      info.waiting = waiting;
-      // One more record than last time is the one just saved on the upgrade page; a restored backup is not.
-      const added = count === (recordCounts.get(id) ?? count) + 1;
-      recordCounts.set(id, count);
-      if (info.marks === null || fresh || loaded || (waiting && info.marks !== marks)) {
-        info.marks = marks;
-        // After a refresh: back where the user left it, once its cards are all there.
-        const saved = reloaded?.columns?.[id];
-        if (Number.isFinite(saved)) {
-          scrollColumn(rail, saved, 0);
-          if (!waiting) delete reloaded.columns[id];
-          return;
-        }
-        if (!folds(rail)) { rail.scrollTop = columnScroll.get(id) || 0; return; }
-        // Like the desktop after 记录升级: show the record just added, then settle 5s later.
-        const latest = added && [...rail.querySelectorAll('.record-chip[data-edit]')].pop();
-        if (latest) {
-          scrollColumn(rail, cardOffset(rail, latest) + latest.offsetHeight - rail.clientHeight + 20, 0);
-          scheduleColumnReturn(rail);
-        } else scrollColumn(rail, restingTop(rail), 0);
-        return;
-      }
-      if (info.marks === marks) return;
-      info.marks = marks;
-      if (!folds(rail)) return;
-      scrollColumn(rail, restingTop(rail));
-    });
-    if (knownBoard !== host) {
-      knownBoard = host;
-      if (boardScroll) host.scrollLeft = boardScroll;
+  function arrangeBoard(host) {
+    const active = Boolean(board());
+    const journals = host ? [...host.querySelectorAll('.journal')] : [];
+    const rows = Math.min(boardRows, Math.max(1,journals.length));
+    app.classList.toggle('m-board-two-rows', active && rows === 2);
+    app.querySelectorAll('[data-board-rows]').forEach(button=>button.setAttribute('aria-pressed', String(Number(button.dataset.boardRows)===boardRows)));
+    if(!host) return;
+    if(!active) {
+      host.querySelectorAll('.journal').forEach(journal=>{journal.style.removeProperty('grid-row');journal.style.removeProperty('grid-column');delete journal.dataset.boardRow;});
+      return;
     }
+    const style = getComputedStyle(host);
+    const width = parseFloat(style.getPropertyValue('--m-col-width')) || 272;
+    const gap = parseFloat(style.columnGap) || 8;
+    const available = host.clientWidth - (parseFloat(style.paddingLeft)||0) - (parseFloat(style.paddingRight)||0);
+    const columns = Math.max(1,Math.min(Math.ceil(journals.length/rows),Math.floor((available+gap)/(width+gap))));
+    journals.forEach((journal,index)=>{
+      const page = Math.floor(index/(columns*rows)), within = index%(columns*rows);
+      const row = Math.floor(within/columns);
+      journal.style.gridColumn = String(page*columns+within%columns+1);
+      journal.style.gridRow = `${row===0?1:6} / span 4`;
+      journal.dataset.boardRow = String(row);
+    });
   }
-  app.addEventListener('touchstart', event => {
-    const rail = board() && event.target.closest?.('.journal .records');
-    if (!rail) return;
-    const info = rail$(rail);
-    info.touching = true;
-    if (info.frame) stopColumn(rail);
-    clearTimeout(info.timer); info.timer = 0;
-  }, { passive: true });
-  const releaseColumn = event => {
-    const rail = event.target.closest?.('.journal .records');
-    if (!rail || !railInfo.has(rail)) return;
-    const info = rail$(rail);
-    info.touching = false;
-    if (board() && folds(rail) && Math.abs(rail.scrollTop - restingTop(rail)) > 1) scheduleColumnReturn(rail);
-  };
-  app.addEventListener('touchend', releaseColumn, { passive: true });
-  app.addEventListener('touchcancel', releaseColumn, { passive: true });
+  app.addEventListener('click', event=>{
+    const button=event.target.closest('[data-board-rows]');
+    if(!button) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    const value=Number(button.dataset.boardRows);
+    if(![1,2].includes(value) || value===boardRows) return;
+    rememberBoard(); boardRows=value; boardScroll=0;
+    try { localStorage.setItem(BOARD_ROWS_KEY,String(value)); } catch { notify('布局已切换，浏览器未能保存此设置'); }
+    const host=board(); if(host) host.scrollLeft=0;
+    schedule();
+  }, true);
+  /* Processed cards are explicitly folded; browsing never starts a timed scroll back. */
+  const railInfo = new WeakMap();
+  function settleBoard() {
+    const host=board();
+    if(!host) return;
+    host.querySelectorAll('.journal').forEach(journal=>{
+      const rail=journal.querySelector('.records'), item=state.roster.find(entry=>entry.id===journal.dataset.sortId);
+      if(!rail) return;
+      const previous=railInfo.get(rail);
+      const expanded=journal.matches('.processed-visible,.records-editing');
+      const marks=[...rail.querySelectorAll('.record-chip.upgraded,.record-chip.skipped')].map(chip=>`${chip.dataset.queue?'q':'r'}${chip.dataset.index}`).join('|');
+      const held=Boolean(rail.querySelector('.processed-hold'));
+      const waiting=Boolean(item?.seed)&&!window.RiggingSeed.ready();
+      const changed=previous && (previous.marks!==marks || previous.expanded!==expanded);
+      const loaded=previous?.waiting&&!waiting;
+      if(!previous || loaded) {
+        const saved=reloaded?.columns?.[item.id];
+        rail.scrollTop=!expanded && marks ? 0 : Number.isFinite(saved) ? saved : columnScroll.get(item.id)||0;
+        if(!waiting && reloaded?.columns) delete reloaded.columns[item.id];
+      } else if(previous.expanded!==expanded || (!expanded && !held && (changed || previous.held!==held))) rail.scrollTop=0;
+      railInfo.set(rail,{waiting,marks,expanded,held});
+    });
+    if(knownBoard!==host) {knownBoard=host;if(boardScroll)host.scrollLeft=boardScroll;}
+  }
   // Step 3 fits the screen: the board (or the sorting / multi-select list) takes the height left under the bars,
   // so the page itself never scrolls and each column, or the list, scrolls inside. The page is locked (html.m-fit:
   // no window scroll, no rubber band, no 100vh body), and the height follows window.innerHeight, which on iOS
@@ -390,9 +321,11 @@
   function layoutBoard() {
     const host = onSummary() ? app.querySelector('.journals') : null;
     if (!host) { app.style.removeProperty('--m-board-height'); root.classList.remove('m-fit'); return; }
+    arrangeBoard(host);
+    const minimum = board() && app.classList.contains('m-board-two-rows') ? 720 : BOARD_MIN;
     // Lock before measuring: the lock drops the body's 100vh minimum, and the page must sit at the top.
     root.classList.add('m-fit');
-    if (window.scrollY) window.scrollTo(0, 0);
+    if (window.scrollY && (boardRows===1 || innerHeight-(host.getBoundingClientRect().top+scrollY)>=minimum)) window.scrollTo(0, 0);
     const box = host.getBoundingClientRect();
     const top = box.top + window.scrollY;
     // Whatever the page puts under the board (main's padding and the like), measured, not assumed.
@@ -402,9 +335,9 @@
     // come up clear of the home indicator. Safari does not paint the page beside its expanded bottom bar, so
     // the board does not reach past the window.
     const fit = Math.floor(window.innerHeight - top - after);
-    const fits = fit >= BOARD_MIN;
+    const fits = fit >= minimum;
     root.classList.toggle('m-fit', fits);
-    const height = `${Math.max(BOARD_MIN, fit)}px`;
+    const height = `${Math.max(minimum, fit)}px`;
     // Write only on a change: most page updates leave the height as it is.
     if (app.style.getPropertyValue('--m-board-height') !== height) app.style.setProperty('--m-board-height', height);
   }
@@ -469,9 +402,7 @@
     columnScroll.set(target.closest('.journal').dataset.sortId, target.scrollTop);
     savePositions();
     extendForecast(target);
-    // The user's own scrolling (not this file's) starts, or restarts, the 5s wait to return.
-    const info = railInfo.get(target);
-    if (info && !info.frame && Math.abs(target.scrollTop - info.set) >= 1 && folds(target)) scheduleColumnReturn(target);
+
   }
 
   /* ---------- Action sheet for step 3's backup and maintenance menus ---------- */
@@ -608,7 +539,9 @@
     if (!media.matches) {
       clearStoryMotion();
       removeNav();
-      ['m-sort-mode', 'm-settings-open', 'm-board'].forEach(name => app.classList.remove(name));
+      app.classList.remove('m-board');
+      arrangeBoard(app.querySelector('.journals'));
+      ['m-sort-mode', 'm-settings-open', 'm-board', 'm-board-two-rows'].forEach(name => app.classList.remove(name));
       app.style.removeProperty('--m-board-height'); app.style.removeProperty('--m-list-name');
       root.classList.remove('m-fit');
       return;
@@ -760,7 +693,9 @@
     event.preventDefault();
     const columns = host.querySelectorAll(':scope>.journal');
     if (columns.length < 2) return;
-    const step = columns[1].offsetLeft - columns[0].offsetLeft, end = host.scrollWidth - host.clientWidth;
+    const positions = [...new Set([...columns].map(column=>column.offsetLeft))].sort((a,b)=>a-b);
+    if (positions.length<2) return;
+    const step = positions[1]-positions[0], end = host.scrollWidth - host.clientWidth;
     const now = performance.now(), from = now < wheelUntil && wheelTarget !== null ? wheelTarget : host.scrollLeft;
     wheelTarget = Math.max(0, Math.min(end, (Math.round(from / step) + Math.sign(event.deltaY)) * step));
     wheelUntil = now + 400;

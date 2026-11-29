@@ -2,6 +2,42 @@
    app.js registers these once, in the original order/phase/options.
    WeakMap owns node-local state; delayed callbacks retain their isConnected guards. */
 const expandedJournals = new Set();
+const shownProcessedJournals = new Set();
+const processedCardHolds = new Map();
+const processedHoldKey = (item, queue, key) => `${item.id}:${queue?'q':'r'}:${key}`;
+function processedCardHeld(item, queue, key) {
+  const hold=processedCardHolds.get(processedHoldKey(item,queue,key));
+  return Boolean(hold && hold.item===item && (!queue || hold.seed===item.seed));
+}
+function hasHeldProcessedCard(item) {
+  return [...processedCardHolds.values()].some(hold=>hold.item===item && (!hold.queue || hold.seed===item.seed));
+}
+function clearProcessedCardHolds(item) {
+  for(const [key,hold] of processedCardHolds) if(hold.item===item) {clearTimeout(hold.timer);processedCardHolds.delete(key);}
+}
+function holdProcessedCard(item, queue, key, status) {
+  const id=processedHoldKey(item,queue,key), previous=processedCardHolds.get(id);
+  if(previous) clearTimeout(previous.timer);
+  processedCardHolds.delete(id);
+  if(status!=='upgraded' && status!=='skipped') return;
+  const hold={item,queue,seed:queue?item.seed:null};
+  hold.timer=setTimeout(()=>{
+    if(processedCardHolds.get(id)!==hold) return;
+    processedCardHolds.delete(id);
+    if(page!=='summary' || state.roster.find(entry=>entry.id===item.id)!==item || (queue && item.seed!==hold.seed)) return;
+    const focused=document.activeElement?.closest('.record-chip');
+    const focusedHere=focused?.closest('.journal')?.dataset.sortId===item.id;
+    const before=focusedHere ? focused.getBoundingClientRect() : null;
+    renderSummary();
+    if(focusedHere) {
+      if(focused.isConnected && focused.getClientRects().length) {
+        const rail=focused.closest('.records'), after=focused.getBoundingClientRect();
+        rail.scrollTop+=after.top-before.top;rail.scrollLeft+=after.left-before.left;
+      } else refocusVisibleRecord(item.id,focused);
+    }
+  },10000);
+  processedCardHolds.set(id,hold);
+}
 // How many forecast rows each person's list has asked for. Display only, never saved.
 const forecastLengths = new Map();
 const FORECAST_BATCH = 30;
@@ -41,12 +77,20 @@ function moveRail(rail, target, duration = 120) {
   };
   status.frame = requestAnimationFrame(tick);
 }
-function defaultRailPosition(rail) {
-  // The last marked card sits at the left edge; with no marks the rail starts at the beginning.
-  const marks = [...rail.querySelectorAll('.record-chip')].map(chip => chip.matches('.upgraded,.skipped'));
-  return Math.max(0, marks.lastIndexOf(true)) * (parseFloat(rail.style.getPropertyValue('--chip-width')) + 10);
+function recordRailCards(rail) {
+  return [...rail.querySelectorAll('.record-chip')].filter(chip=>chip.getClientRects().length);
 }
+function refocusVisibleRecord(id, previous) {
+  if(previous.isConnected && previous.getClientRects().length) return;
+  const journal=app.querySelector(`.journal[data-sort-id="${id}"]`), rail=journal?.querySelector('.records');
+  if(!rail) return;
+  rail.scrollLeft=0; rail.scrollTop=0;
+  (recordRailCards(rail)[0] || journal.querySelector('[data-toggle-processed]'))?.focus({preventScroll:true});
+}
+function defaultRailPosition() { return 0; }
+
 function autoPositionRail(rail, duration = 120) {
+  if (rail.closest('.journal').matches('.processed-visible,.records-editing') || rail.querySelector('.processed-hold')) return;
   const status = railState(rail);
   clearTimeout(status.autoTimer);
   const deadline = Math.max(status.autoUntil || 0, status.returnUntil || 0);
@@ -63,20 +107,10 @@ function autoPositionRail(rail, duration = 120) {
   if (status.retiring) { finishRecordRail(rail, duration); return; }
   moveRail(rail, defaultRailPosition(rail), duration);
 }
-function scheduleRecordReturn(rail) {
-  const status = railState(rail);
-  clearTimeout(status.returnTimer);
-  status.returnUntil = performance.now() + 5000;
-  status.returnTimer = setTimeout(() => {
-    if (!rail.isConnected) return;
-    status.returnUntil = 0;
-    status.autoUntil = 0;
-    autoPositionRail(rail);
-  }, 5000);
-}
+
 function finishRecordRail(rail, duration = 120) {
   const status = railState(rail);
-  const chips = [...rail.querySelectorAll('.record-chip')];
+  const chips = recordRailCards(rail);
   const before = chips.map(chip => chip.getBoundingClientRect());
   const height = rail.getBoundingClientRect().height;
   status.retiring = false;
@@ -107,7 +141,7 @@ function finishRecordRail(rail, duration = 120) {
 const EXPAND_MOTION = { duration: 200, easing: 'cubic-bezier(.3,0,.2,1)' };
 function visibleCards(rail) {
   const box = rail.getBoundingClientRect();
-  return [...rail.querySelectorAll('.record-chip')].filter(chip => {
+  return recordRailCards(rail).filter(chip => {
     const card = chip.getBoundingClientRect();
     return card.right > box.left + 1 && card.left < box.right - 1 && card.bottom > box.top + 1 && card.top < box.bottom - 1;
   });
@@ -115,7 +149,7 @@ function visibleCards(rail) {
 // The rail folds into rows: every card starts where it sat on the rail, so each row moves as one.
 // Rows further down share the second row's sideways distance, so they all arrive together.
 function animateOpeningCards(rail, anchorIndex, anchorBefore) {
-  const cards = [...rail.querySelectorAll('.record-chip')];
+  const cards = recordRailCards(rail);
   const columns = Number(rail.style.getPropertyValue('--record-columns'));
   const step = parseFloat(rail.style.getPropertyValue('--chip-width')) + 10;
   const anchorRow = Math.floor(anchorIndex / columns);
@@ -134,7 +168,7 @@ function setJournalExpanded(journal, expanded, animate = true) {
   clearTimeout(railState(rail).returnTimer);
   if (railState(rail).retiring) { finishRecordRail(rail, animate ? 120 : 0); return; }
   const previousHeight = rail.getBoundingClientRect().height;
-  const chips = [...rail.querySelectorAll('.record-chip')];
+  const chips = recordRailCards(rail);
   const slideOpen = expanded && !journal.classList.contains('records-expanded') && chips.length <= 5;
   const previousPositions = slideOpen ? chips.map(chip => chip.getBoundingClientRect()) : [];
   // On wide screens the card at the rail's left edge keeps its place: its row becomes the top row.
@@ -266,7 +300,7 @@ function bounceRailEdge(rail, direction) {
   const status = railState(rail);
   const distance = -direction * parseFloat(rail.style.getPropertyValue('--chip-width')) / 2;
   status.edgeDirection = direction;
-  status.edgeAnimations = [...rail.querySelectorAll('.record-chip')].map(chip => chip.animate([
+  status.edgeAnimations = recordRailCards(rail).map(chip => chip.animate([
     { transform: 'translateX(0)', offset: 0, easing: 'ease-out' },
     { transform: `translateX(${distance}px)`, offset: .4, easing: 'ease-in-out' },
     { transform: 'translateX(0)', offset: 1 }
@@ -326,7 +360,6 @@ function onRecordRailWheel(event) {
   const delta = (Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY) * (event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? rail.clientWidth : 1);
   if (!delta) return;
   const status = railState(rail), direction = Math.sign(delta);
-  if (status.returnUntil) scheduleRecordReturn(rail);
   // Let one edge bounce finish during a wheel burst; reversing cancels it.
   if (status.edgeDirection === direction && status.edgeAnimations?.some(animation => animation.playState === 'running')) return;
   stopRail(rail, true);
@@ -343,6 +376,7 @@ function onRecordRailScroll(event) {
   if (!desktopRecords.matches || !rail.matches?.('.has-record-rail:not(.records-expanded) .records')) return;
   const status = railState(rail);
   if (status.frame || status.autoUntil > performance.now()) return;
+  status.autoPending = false;
   scheduleRailSnap(rail);
 }
 

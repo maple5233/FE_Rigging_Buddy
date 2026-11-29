@@ -51,7 +51,7 @@ window.RiggingSeed = (() => {
   function rowChoices(state, c, row) {
     const id = personId(c);
     if (!id) return [];
-    const key = `${id}|${row.seed}|${row.level}|${row.part3 ? 1 : 0}|${!row.part3 && state.route === 'other' ? 1 : 0}`;
+    const key = `${state.dlc === true ? 1 : 0}|${id}|${row.seed}|${row.level}|${row.part3 ? 1 : 0}|${!row.part3 && state.route === 'other' ? 1 : 0}`;
     let list = choiceCache.get(key);
     if (list) return list;
     const catalog = window.PROFESSIONS, person = game.persons[id];
@@ -79,8 +79,10 @@ window.RiggingSeed = (() => {
   function betterChoices(state, item, c, row) {
     if (!ready() || row.status !== 'normal' || row.corrected) return [];
     const rule = model.ruleAt(item, model.nextSeq(item) + row.index), points = r => r.stats.length + r.plus2.length, base = points(row);
-    return rowChoices(state, c, row).map(choice => ({ ...choice, happy: model.evaluate(rule, choice.stats) === true }))
-      .filter(choice => points(choice) > base || (row.happy !== true && choice.happy));
+    const currentScore = model.scoreResult(rule, row.stats, row.plus2)?.value;
+    return rowChoices(state, c, row).map(choice => ({ ...choice, happy: model.evaluate(rule, choice.stats, choice.plus2) === true,
+      score: model.scoreResult(rule, choice.stats, choice.plus2)?.value }))
+      .filter(choice => currentScore !== undefined ? choice.score > currentScore : points(choice) > base || (row.happy !== true && choice.happy));
   }
 
   // Class tier: 0 for 平民/贵族, then 初级 1 up to 神将 5.
@@ -128,10 +130,11 @@ window.RiggingSeed = (() => {
     for (const [n, row] of rows.entries()) {
       const choices = betterChoices(context, item, c, row);
       // 强烈推荐: the choices that raise the most points on this level, one or several.
-      const most = Math.max(...choices.map(points));
+      const merit = choice => choice.score ?? points(choice);
+      const most = Math.max(...choices.map(merit));
       levels.push({ level: row.displayLevel, options: choices.map(choice => {
         const diff = model.stats.map(stat => amount(choice, stat) - amount(row, stat));
-        return { key: `${choice.profession}|${choice.ride?.id ?? ''}|${choice.ride?.level ?? 0}`, profession: choice.profession, ride: choice.ride, strong: points(choice) === most,
+        return { key: `${choice.profession}|${choice.ride?.id ?? ''}|${choice.ride?.level ?? 0}`, profession: choice.profession, ride: choice.ride, strong: merit(choice) === most,
           gain: diff.map(d => Math.max(0, d)), loss: diff.map(d => Math.max(0, -d)) };
       }) });
       if (Date.now() - slice > 12) {
@@ -224,6 +227,56 @@ window.RiggingSeed = (() => {
   };
 
   // minRows lets a view ask for more of the fixed sequence; nothing about it is stored. limit stops early.
+  function rankContext(state, c, row) {
+    if (!ready() || !row) return null;
+    const event = eventOf(state, c, row);
+    return event ? { growth: event.growth, guarantee: event.guarantee } : null;
+  }
+
+  const randomDistributions = new Map();
+  const RANDOM_SAMPLES = 2000;
+  function growthRank(rule, context, stats, plus2 = []) {
+    if (rule?.type !== 'score' || !context || !Array.isArray(stats) || !ready()) return null;
+    if (!Array.isArray(context.growth) || context.growth.length !== 9) return null;
+    const event = { growth: context.growth, guarantee: context.guarantee, room: new Array(9).fill(UNCAPPED) };
+    const valueOf = seed => {
+      const outcome = statsOf(engine.simulateLevel(seed, event).gains);
+      return model.scoreResult(rule, outcome.stats, outcome.plus2).value;
+    };
+    const weights = model.stats.map(stat => rule.weights[stat] || 0);
+    const limit = game.stats.reduce((sum,stat,i) => sum + (rule.weights[stat] || 0) * Math.ceil(context.growth[i] / 100), 0);
+    const key = `rigging-buddy:conditional-rank:v1:${context.guarantee}:${context.growth.join(',')}:${weights.join(',')}`;
+    let samples = randomDistributions.get(key);
+    if (!samples) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(key));
+        if (Array.isArray(cached) && cached.length === RANDOM_SAMPLES && cached.every((n,i) => Number.isFinite(n) && n >= 0 && n <= limit + 0.001 && (!i || n >= cached[i-1]))) samples = cached;
+      } catch { /* Storage is optional; fixed sampling gives the same ranking after a reload. */ }
+      if (!samples) {
+        samples = [];
+        let sampleSeed = 0x529b17a3;
+        for (let n = 0; n < RANDOM_SAMPLES; n++) {
+          sampleSeed = (Math.imul(sampleSeed, 1664525) + 1013904223) >>> 0;
+          samples.push(valueOf(sampleSeed & 0x7fffffff));
+        }
+        samples.sort((a,b) => a-b);
+        try { localStorage.setItem(key, JSON.stringify(samples)); } catch { /* Keep the in-memory cache when storage is full or disabled. */ }
+      }
+      randomDistributions.set(key, samples);
+    }
+    const value = model.scoreResult(rule, stats, plus2).value;
+    const bound = inclusive => {
+      let lo = 0, hi = samples.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (samples[mid] < value || (inclusive && samples[mid] === value)) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    return Math.max(1, Math.min(100, Math.round((bound(false) + bound(true)) / (2 * samples.length) * 100)));
+  }
+
   function queueRows(state, item, c, minRows = 0, limit) {
     if (!ready() || !item.seed || !eligible(item, c)) return [];
     const part3Only = window.PROFESSIONS.part3Only;
@@ -258,8 +311,8 @@ window.RiggingSeed = (() => {
       const result = engine.simulateLevel(seed, event), predicted = statsOf(result.gains);
       const stats = saved.stats ?? predicted.stats, plus2 = saved.stats ? saved.plus2 || [] : predicted.plus2;
       const rule = model.ruleAt(item, model.nextSeq(item) + n);
-      const happy = saved.happy ?? model.evaluate(rule, stats);
-      rows.push({ ...row, index: n, seed, stats, plus2, predicted: predicted.stats, corrected: saved.stats !== undefined, status: saved.status || 'normal',
+      const happy = saved.happy ?? model.evaluate(rule, stats, plus2);
+      rows.push({ ...row, index: n, seed, stats, plus2, ranking: { growth: event.growth, guarantee: event.guarantee }, predicted: predicted.stats, corrected: saved.stats !== undefined, status: saved.status || 'normal',
         happy, displayLevel: level + 1, examMinimum: engine.simulateExam(seed, 100).minimumProbability, ratingSource: saved.happy === undefined ? 'auto' : 'manual',
         ...(saved.handDrawnMark ? { handDrawnMark: true } : {}) });
       seed = result.next;
@@ -300,14 +353,13 @@ window.RiggingSeed = (() => {
     const row = queueRows(state, item, c, index + 1)[index];
     if (!row) return;
     const saved = savedRow(item, index);
-    if (saved.status === 'skipped') {
-      actions.revertSkipUnlock(item, saved);
-      saved.status = 'upgraded'; saved.part3 = row.part3;
-    } else if (saved.status === 'upgraded') {
+    const next = actions.nextRecordStatus(row);
+    if (saved.status === 'skipped') actions.revertSkipUnlock(item, saved);
+    if (next === 'normal') {
       delete saved.status; delete saved.part3;
     } else {
-      saved.status = 'skipped'; saved.part3 = row.part3;
-      if (saved.handDrawnMark && row.profession && actions.setClassUnlocked(item, row.profession, true)) {
+      saved.status = next; saved.part3 = row.part3;
+      if (next === 'skipped' && saved.handDrawnMark && row.profession && actions.setClassUnlocked(item, row.profession, true)) {
         saved.skipUnlockedProfession = row.profession;
       }
     }
@@ -529,7 +581,7 @@ window.RiggingSeed = (() => {
       records = [...records];
       for (const row of old.slice(0, lift)) {
         const unlocked = item.seed.rows?.[row.index]?.skipUnlockedProfession;
-        records.push({ id: model.uid(), seq: seq++, profession: row.profession, ride: row.storedRide ? { ...row.storedRide } : null, stats: [...row.stats], ...(row.plus2.length ? { plus2: [...row.plus2] } : {}),
+        records.push({ id: model.uid(), seq: seq++, profession: row.profession, ride: row.storedRide ? { ...row.storedRide } : null, stats: [...row.stats], randomSeed: row.seed, ...(row.plus2.length ? { plus2: [...row.plus2] } : {}),
           part3: row.part3 === true || window.PROFESSIONS.part3Only.has(row.profession), status: row.status, deleted: false, happy: row.happy === true, ...(row.happy === null ? { ratingPending: true } : {}),
           ratingSource: row.ratingSource, ...(row.corrected ? {} : { calculated: true }), ...(unlocked ? { skipUnlockedProfession: unlocked } : {}), createdAt: now });
       }
@@ -628,6 +680,6 @@ window.RiggingSeed = (() => {
     return Boolean(event) && event.growth[game.stats.indexOf(stat)] > 100;
   }
 
-  return { MIN_RECORDS, load, ready, eligible, queueRows, rowDisplayLevel, cycleRowStatus, toggleHandDrawnMark, clearForecast, rowDraft, draftPrediction, saveRow, applyRowClass, toggleRowHappy, betterChoices, recommendedChoices, classTier, recommendCap, recommendUnlockedOnly, examStats, examRange, examEntries, hasCorrection, search, applyFound, chainKey, correctionTarget, canPlus2,
+  return { MIN_RECORDS, load, ready, eligible, growthRank, rankContext, queueRows, rowDisplayLevel, cycleRowStatus, toggleHandDrawnMark, clearForecast, rowDraft, draftPrediction, saveRow, applyRowClass, toggleRowHappy, betterChoices, recommendedChoices, classTier, recommendCap, recommendUnlockedOnly, examStats, examRange, examEntries, hasCorrection, search, applyFound, chainKey, correctionTarget, canPlus2,
     internals: { personId: c => personId(c), jobOf: name => jobs.get(name), eventOf, get game() { return game; } } };
 })();

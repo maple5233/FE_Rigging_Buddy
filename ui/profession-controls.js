@@ -155,7 +155,7 @@ function professionDialog(selected, mixed, clearable, onChoice, onClose, ids = [
   dialog.className = 'app-dialog profession-picker';
   animateMobilePickerClose(dialog);
   dialog.setAttribute('aria-labelledby', 'profession-title');
-  const available = name => ids.length ? ids.every(id => window.RiggingActions.classAllowed(state, id, name, part3)) : part3 || !data.part3Only.has(name);
+  const available = name => ids.length ? ids.every(id => window.RiggingActions.classAllowed(state, id, name, part3)) : (!data.dlc.has(name) || state.dlc === true) && (part3 || !data.part3Only.has(name));
   const option = name => `<button class="profession-option" data-class="${name}" aria-pressed="${!mixed && selected === name}"><span class="profession-icon"><img src="${imageSrc(`assets/classes/${data.icons[name]}.webp`)}" alt="" loading="lazy"></span><span class="profession-name">${name}</span></button>`;
   const group = (title, cells, base = false) => `<section class="profession-tier ${base ? 'profession-base' : ''}"><h3>${title}</h3>${cells.map(names => `<div class="profession-options">${names.filter(available).map(option).join('')}</div>`).join('')}</section>`;
   dialog.innerHTML = `<div class="profession-titlebar"><h2 id="profession-title">更改兵种</h2></div><div class="profession-scroll"><div class="profession-table">${group('基础职业', [data.base], true)}${data.rows.map((row, t) => row.flat().some(available) ? group(data.tiers[t], row) : '').join('')}</div></div><div class="profession-footer">${clearable ? '<button data-class="">清除兵种</button>' : ''}<button data-dismiss>关闭</button></div>`;
@@ -175,7 +175,37 @@ function professionDialog(selected, mixed, clearable, onChoice, onClose, ids = [
   (dialog.querySelector('[data-class][aria-pressed="true"]') || dialog.querySelector('.profession-option'))?.focus({ preventScroll: true });
 }
 
+async function openCurrentProfessionPicker(anchor) {
+  const id=anchor.dataset.defaultProfession, item=state.roster.find(entry=>entry.id===id);
+  if(!item) return;
+  const actions=window.RiggingActions, seed=window.RiggingSeed;
+  if(item.seed && !seed.ready()) {
+    try { await seed.load(seedVersion()); } catch { notify('成长数据读取失败，请重试'); return; }
+  }
+  if(document.querySelector('.profession-picker[open],.ride-picker[open]')) return;
+  const stack=createPickerStack(), part3=state.part3===true;
+  const refocus=()=>app.querySelector(`[data-default-profession="${id}"]`)?.focus({preventScroll:true});
+  const finish=async (profession,ride)=>{
+    await stack.closeAll();
+    if(state.roster.find(entry=>entry.id===id)!==item) {refocus();return;}
+    const forecast=item.seed ? seed.queueRows(state,item,char(id)) : [];
+    if(actions.setCurrentProfession(state,item,profession,ride,forecast)) {
+      const rail=app.querySelector(`.journal[data-sort-id="${id}"] .records`);
+      if(rail) railState(rail).extending=true;
+      renderSummary();refreshRecordRails();
+    } else notify('当前条件已变化，请重新选择职业');
+    refocus();
+  };
+  professionDialog(actions.currentProfession(state,item),false,false,profession=>{
+    const kind=actions.rideKind(state,profession,id,part3);
+    if(!kind) {void finish(profession,null);return;}
+    const ride=actions.rememberedRide(state,id,kind,undefined,part3);
+    rideDialog(kind,ride,selected=>void finish(profession,selected),()=>{if(!stack.closing)refocus();},true,id,stack,part3);
+  },()=>{if(!stack.closing)refocus();},[id],stack,part3);
+}
+
 function openProfessionPicker(anchor) {
+  if(anchor.dataset.defaultProfession) {void openCurrentProfessionPicker(anchor);return;}
   if (document.querySelector('.profession-picker[open]')) return;
   if (anchor.dataset.character) { openCardClass(anchor); return; }
   const setup = page === 'levels' && (anchor.hasAttribute('data-setup-profession') || anchor.dataset.action === 'batch-profession');
@@ -351,6 +381,15 @@ function rideEntries(rides) {
 function betterRideText(rides) {
   return rideEntries(rides).map(entry => entry.id ? `${entry.name}${rideLevelText(entry.levels)}` : '无配属').join('、');
 }
+function betterRideRequirement(kind, rides, id, part3) {
+  if (anyRide(kind, rides, id, part3) && rides.includes(null)) return '任意配属';
+  return rideEntries(rides).map(entry => {
+    if (!entry.id) return '无配属';
+    const levels = [...new Set(entry.levels)].sort((a,b)=>a-b), first = levels[0];
+    const hearts = levels.length > 1 && levels.at(-1)-first === levels.length-1 ? `${first}–${levels.at(-1)}❤️` : `${levels.join('、')}❤️`;
+    return `${entry.name}（${hearts}）`;
+  }).join(' 或 ');
+}
 // One line per ride with its icon; every friendship level that gives this result shows its heart, right after the name.
 const heartIcon = level => `<img class="ride-level" src="${imageSrc(`assets/rides/heart-${level}.webp`)}" alt="友好LV${level}" draggable="false">`;
 const heartRange = levels => [...levels].sort((a, b) => a - b).map(heartIcon).join('');
@@ -367,13 +406,13 @@ function betterGroups(choices) {
   const byResult = new Map();
   for (const choice of choices) {
     const key = JSON.stringify([choice.stats, choice.plus2]);
-    if (!byResult.has(key)) byResult.set(key, { stats: choice.stats, plus2: choice.plus2, happy: choice.happy, classes: new Map() });
+    if (!byResult.has(key)) byResult.set(key, { stats: choice.stats, plus2: choice.plus2, happy: choice.happy, score: choice.score, classes: new Map() });
     const classes = byResult.get(key).classes;
     if (!classes.has(choice.profession)) classes.set(choice.profession, []);
     classes.get(choice.profession).push(choice.ride);
   }
   return [...byResult.values()].map(result => ({ ...result, classes: [...result.classes].map(([profession, rides]) => ({ profession, rides })) }))
-    .sort((a, b) => points(b) - points(a) || Number(b.happy) - Number(a.happy) || b.classes.length - a.classes.length);
+    .sort((a, b) => (b.score ?? points(b)) - (a.score ?? points(a)) || Number(b.happy) - Number(a.happy) || b.classes.length - a.classes.length);
 }
 // A small copy of the level-up page's stat board: same two columns, same lit cells.
 // Against a base (the current row), a stat that grows more is marked up and one that grows less is marked down.
@@ -448,7 +487,10 @@ function betterDialog(title, current, groups) {
     const options = [];
     const icon = name => `<img src="${imageSrc(`assets/classes/${window.PROFESSIONS.icons[name]}.webp`)}" alt="" draggable="false">`;
     const points = outcome => outcome.stats.length + outcome.plus2.length;
-    const card = (outcome, base, choice = '') => `<span class="better-card"${choice}><b class="better-gain">+${points(outcome)}</b>${miniStats(outcome.stats, outcome.plus2, base)}</span>`;
+    const card = (outcome, base, choice = '') => {
+      const score = M.scoreResult(current.rule, outcome.stats, outcome.plus2);
+      return `<span class="better-card"${choice}><b class="better-gain">${score ? `${score.percentage}%` : `+${points(outcome)}`}</b>${miniStats(outcome.stats, outcome.plus2, base)}</span>`;
+    };
     const classLine = name => `<span class="better-class">${icon(name)}<span class="game-text">${name}</span></span>`;
     // One stats card per result; beside it a box listing each class that gives it, with that class's rides
     // under its name. Each class entry is its own choice; with a single class the card picks it too.
@@ -458,7 +500,7 @@ function betterDialog(title, current, groups) {
         return { ...entry, index: options.length - 1, kind: rideKind(entry.profession, current.id, current.part3) };
       });
       const label = row => `${row.profession}${row.kind ? '，' + (anyRide(row.kind, row.rides, current.id, current.part3) ? '任意配属' : betterRideText(row.rides)) : ''}，提升 ${points(result)} 点：${result.stats.join('、')}`;
-      const entries = rows.map(row => `<div class="better-entry" data-choice="${row.index}"><button type="button" class="better-class-pick better-option" aria-label="${label(row)}">${classLine(row.profession)}</button>${row.kind ? `<span class="better-pick">选一个配属和友好LV</span><span class="better-rides">${betterRideLines(row.kind, row.rides, current.id, current.part3)}</span>` : ''}</div>`).join('');
+      const entries = rows.map(row => `<div class="better-entry" data-choice="${row.index}"><button type="button" class="better-class-pick better-option" aria-label="${label(row)}">${classLine(row.profession)}${row.kind ? `<span class="better-ride-requirement">${betterRideRequirement(row.kind, row.rides, current.id, current.part3)}</span>` : ''}</button>${row.kind ? `<span class="better-pick">选一个配属和友好LV</span><span class="better-rides">${betterRideLines(row.kind, row.rides, current.id, current.part3)}</span>` : ''}</div>`).join('');
       return `<div class="better-node">${card(result, current, rows.length === 1 ? ` data-choice="${rows[0].index}"` : '')}<span class="better-ridebox">${entries}</span></div>`;
     };
     const kind = rideKind(current.profession, current.id, current.part3);
@@ -900,7 +942,7 @@ async function openBetterChoices(anchor) {
   const field = () => app.querySelector(`[data-better="${item.id}"][data-better-index="${index}"]`) || app.querySelector(`[data-character="${item.id}"][data-queue-index="${index}"]`);
   const refocus = () => field()?.focus({ preventScroll: true });
   if (!choices.length) { refocus(); return; }
-  const groups = betterGroups(choices), current = { id: item.id, part3: row.part3 === true, cap: window.RiggingSeed.recommendCap(state, row.part3 === true), marked: Boolean(item.unlockedClasses?.length), unlockedOnly: window.RiggingSeed.recommendUnlockedOnly(state, item), unlocked: name => window.RiggingActions.classUnlocked(item, name), profession: row.profession, ride: row.ride, stats: row.stats, plus2: row.plus2, happy: row.happy === true };
+  const groups = betterGroups(choices), current = { rule: M.ruleAt(item, M.nextSeq(item) + index), id: item.id, part3: row.part3 === true, cap: window.RiggingSeed.recommendCap(state, row.part3 === true), marked: Boolean(item.unlockedClasses?.length), unlockedOnly: window.RiggingSeed.recommendUnlockedOnly(state, item), unlocked: name => window.RiggingActions.classUnlocked(item, name), profession: row.profession, ride: row.ride, stats: row.stats, plus2: row.plus2, score: M.scoreResult(M.ruleAt(item, M.nextSeq(item) + index), row.stats, row.plus2)?.value, happy: row.happy === true };
   // The level in the title is written like LEVEL UP on the record page: its font, in gold.
   const picked = await betterDialog(`<span class="better-level">${levelLabel(item, row.displayLevel)}</span> 的其他选择`, current, groups);
   if (!picked) { refocus(); return; }

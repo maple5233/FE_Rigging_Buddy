@@ -27,6 +27,7 @@ window.RiggingActions = (() => {
      平民 or 贵族 by their social status, and gender or person bans (no man is ever 天翼兵). */
   function classAllowed(state, id, name, part3 = state.part3 === true) {
     if (!name) return true;
+    if (catalog.dlc.has(name) && state.dlc !== true) return false;
     if (!part3 && catalog.part3Only.has(name)) return false;
     if (!part3 && name === '舞者' && id !== 'c017') return false;
     const rule = window.CLASS_RULES?.[id];
@@ -158,7 +159,7 @@ window.RiggingActions = (() => {
   }
 
   function applyDraftRating(state, draft) {
-    draft.happy = model.evaluate(draftRule(state, draft), draft.stats);
+    draft.happy = model.evaluate(draftRule(state, draft), draft.stats, draft.plus2);
     draft.ratingSource = 'auto';
   }
 
@@ -192,17 +193,18 @@ window.RiggingActions = (() => {
     return { saved: true, item };
   }
 
+  function nextRecordStatus(record) {
+    const order = record.happy === true && !record.ratingPending
+      ? ['normal', 'upgraded', 'skipped'] : ['normal', 'skipped', 'upgraded'];
+    return order[(order.indexOf(record.status || 'normal') + 1) % order.length];
+  }
+
   function cycleRecordStatus(record, item) {
-    if (record.status === 'skipped') {
-      if (item) revertSkipUnlock(item, record);
-      // A 已升级 made while locked counts as a Part 3 mark of its own, and survives removing the earlier one.
-      if (item && model.recordParts(item)[model.live(item).indexOf(record)]) record.part3 = true;
-      record.status = 'upgraded';
-    } else if (record.status === 'upgraded') {
-      record.status = 'normal';
-    } else {
-      record.status = 'skipped';
-    }
+    const next = nextRecordStatus(record);
+    if (record.status === 'skipped' && item) revertSkipUnlock(item, record);
+    // An explicit upgrade retains the effective story part when an earlier mark is removed.
+    if (next === 'upgraded' && item && model.recordParts(item)[model.live(item).indexOf(record)]) record.part3 = true;
+    record.status = next;
   }
 
   function softDelete(state, objects) {
@@ -231,11 +233,75 @@ window.RiggingActions = (() => {
     return { moved, remaining };
   }
 
+  function setCurrentProfession(state, item, profession, ride, forecast = []) {
+    if (!catalog.names.includes(profession) || !classAllowed(state,item.id,profession)) return false;
+    const part3Class=catalog.part3Only.has(profession), kind=rideKind(state,profession,item.id);
+    ride=usableRide(state,ride,kind,item.id);
+    item.pendingProfession=profession;
+    if(kind) rememberRides(state,item.id,{[kind]:ride});
+    if(!item.seed) return true;
+    const processed=row=>row.status==='upgraded'||row.status==='skipped';
+    item.seed.rows ||= {};
+    const rows=item.seed.rows;
+    for(const row of Object.values(rows)) if(!processed(row)) {delete row.profession;delete row.ride;}
+    // Fixed class/ride boundaries keep confirmed attempts intact while the new default flows into future rows.
+    for(const row of forecast) {
+      if(processed(row)) {
+        Object.assign(rows[row.index] ||= {},{profession:row.profession,ride:model.copy(row.ride ?? null),part3:row.part3});
+        const next=rows[row.index+1] ||= {};
+        if(!processed(next)) Object.assign(next,{profession,ride:model.copy(ride)});
+      } else if(part3Class && !row.part3) (rows[row.index] ||= {}).part3=true;
+    }
+    return true;
+  }
+
+  function setCurrentLevel(item, level) {
+    if (!Number.isInteger(level) || level < 1 || level > 99) throw Error('当前等级须为 1 至 99 的整数');
+    const upgrades = model.currentLevel({ ...item, initialLevel: 1 }) - 1;
+    const initial = level - upgrades;
+    if (initial < 1) throw Error(`已标记 ${upgrades} 次升级，当前等级至少应为 ${upgrades + 1}`);
+    item.initialLevel = initial;
+  }
+
+  function rewindProgress(item, index, queued) {
+    if (!Number.isInteger(index) || index < 0) return false;
+    const target = queued ? item.seed?.rows?.[index] : item.records[index];
+    if (!target || !['upgraded','skipped'].includes(target.status)) return false;
+    const rows = Object.entries(item.seed?.rows || {}).filter(([n]) => !queued || Number(n) >= index).sort((a,b) => Number(b[0])-Number(a[0]));
+    for (const [,row] of rows) { revertSkipUnlock(item,row); delete row.status; }
+    if (!queued) for (const record of item.records.slice(index).reverse()) {
+      revertSkipUnlock(item,record);
+      record.status = 'normal';
+    }
+    return true;
+  }
+
+  function restartCharacter(state, item, { level, profession, ride, rule = model.ruleAt(item,model.nextSeq(item)) }) {
+    if (!Number.isInteger(level) || level < 1 || level > 99) throw Error('当前等级须在 1 至 99 之间');
+    const expectation = model.copy(rule);
+    const kind = catalog.mountOf[profession];
+    if (kind) rememberRides(state,item.id,{[kind]:ride ?? null});
+    item.initialLevel = level;
+    item.initialProfession = profession || null;
+    item.records = [];
+    item.expectations = expectation ? [{from:1,rule:expectation}] : [];
+    delete item.pendingProfession;
+    // Restarting observation does not undo qualifications already acquired in the game.
+    delete item.seed;
+    delete item.examRange;
+  }
+
+  function sortByClass(state, items) {
+    const order = new Map(catalog.sortGroups.flatMap((group, family) => group.names.map((name, job) => [name, [family, job]])));
+    return items.map((item, index) => ({ item, index, key:order.get(currentProfession(state,item)) || [99,99] }))
+      .sort((a,b) => a.key[0]-b.key[0] || a.key[1]-b.key[1] || a.index-b.index).map(entry=>entry.item);
+  }
+
   function setExpectations(items, rule, includeHistory, overwrite) {
     for (const item of items) {
       model.setRule(item, model.nextSeq(item), rule, includeHistory);
       if (includeHistory) for (const record of model.live(item)) {
-        const result = model.evaluate(rule, record.stats);
+        const result = model.evaluate(rule, record.stats, record.plus2);
         if (record.ratingSource !== 'auto' && !overwrite) continue;
         if (result === null) record.ratingPending = true;
         else { delete record.ratingPending; record.happy = result; }
@@ -281,6 +347,6 @@ window.RiggingActions = (() => {
   }
 
   return { classAvailable, classAllowed, classUnlocked, setClassUnlocked, revertSkipUnlock, setExamRange, currentProfession, shownClass, rideKind, rideOptions, usableRide, storedRide, rememberedRide, rememberRides, applyRecordClass, clearForecastClassOverrides,
-    draftRule, newRecordDraft, applyDraftRating, saveRecord, cycleRecordStatus,
-    softDelete, undoDelete, planMove, setExpectations };
+    draftRule, newRecordDraft, applyDraftRating, saveRecord, nextRecordStatus, cycleRecordStatus,
+    softDelete, undoDelete, planMove, setCurrentProfession, setCurrentLevel, rewindProgress, restartCharacter, sortByClass, setExpectations };
 })();

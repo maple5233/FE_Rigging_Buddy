@@ -97,6 +97,15 @@ const hasUnlockMarks = () => visibleRoster().some(item => item.unlockedClasses?.
 function recommendTrack(stops, at, label, text, attrs = '') {
   return `<div class="recommend-slider"${attrs} role="slider" tabindex="0" ${label} aria-valuemin="0" aria-valuemax="${stops.length - 1}" aria-valuenow="${at}" aria-valuetext="${text}" style="--stops:${stops.length};--at:${at}"><span class="recommend-track"><span class="recommend-fill"></span></span>${stops.map((name, stop) => `<span class="recommend-stop${stop <= at ? ' in' : ''}"><i></i><small>${name}</small></span>`).join('')}<span class="recommend-thumb"></span></div>`;
 }
+function dlcSwitch() {
+  return `<button type="button" class="dlc-switch" data-dlc-switch aria-pressed="${state.dlc === true}" title="控制职业选择与推荐中的 DLC 职业">DLC 职业：${state.dlc === true ? '开' : '关'}</button>`;
+}
+app.addEventListener('click', e => {
+  if (!e.target.closest('[data-dlc-switch]')) return;
+  state.dlc = state.dlc !== true;
+  render();
+  app.querySelector('[data-dlc-switch]')?.focus({preventScroll:true});
+});
 function recommendFilter() {
   const part3 = state.part3 === true, top = part3 ? 5 : 3, cap = window.RiggingSeed.recommendCap(state, part3);
   const tier = recommendTrack(TIER_LABELS.slice(0, top + 1), cap, 'aria-labelledby="recommend-caption"', recommendText(cap, top));
@@ -264,10 +273,81 @@ function backupFilename() {
   const suffix = ((now.getTime() + random) % (36 ** 5)).toString(36).padStart(5, '0');
   return `Rigging-Buddy-${date}_${time}_${suffix}.json`;
 }
-function exportBackup(text = JSON.stringify(M.normalize(state), null, 2)) {
+function downloadBackup(text = JSON.stringify(M.normalize(state), null, 2)) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = backupFilename(); a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function exportBackup(text = JSON.stringify(M.normalize(state), null, 2)) {
+  try {
+    const response = await fetch('/api/backups', {method:'POST', headers:{'Content-Type':'application/json'}, body:text});
+    if (!response.ok) throw Error('本地备份服务不可用');
+    notify('已保存到项目备份目录，可在「备份列表」中恢复');
+  } catch {
+    downloadBackup(text);
+    notify('本地备份服务不可用，已改为下载文件');
+  }
+}
+function confirmBackupRestore() {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'app-dialog confirm-dialog has-description';
+    dialog.setAttribute('aria-labelledby', 'backup-restore-title');
+    dialog.setAttribute('aria-describedby', 'backup-restore-description');
+    dialog.innerHTML = '<h2 id="backup-restore-title">恢复前要备份当前数据吗？</h2><p id="backup-restore-description" class="confirm-description">恢复会替换当前页面的数据。仅查看历史时，可以直接恢复。</p><form method="dialog"><button value="cancel" autofocus>取消</button><button value="backup">备份后恢复</button><button class="primary" value="direct">直接恢复</button></form>';
+    dialog.addEventListener('close', () => {
+      const choice = dialog.returnValue;
+      retireDialog(dialog);
+      resolve(['direct', 'backup'].includes(choice) ? choice : null);
+    }, { once: true });
+    document.body.append(dialog); dialog.showModal();
+  });
+}
+async function showBackupList() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'app-dialog backup-dialog';
+  dialog.setAttribute('aria-label', '项目备份');
+  dialog.innerHTML = `<h2>项目备份</h2><p>保存在 .local-backups/，不会提交到 Git。</p><div class="backup-list" aria-live="polite">读取中…</div><div class="choice-actions"><button data-refresh>刷新</button><button data-close>关闭</button></div>`;
+  const list = dialog.querySelector('.backup-list');
+  let restoring = false;
+  async function refresh() {
+    if (restoring) return;
+    list.textContent = '读取中…';
+    try {
+      const response = await fetch('/api/backups', {cache:'no-store'});
+      if (!response.ok) throw Error();
+      const files = await response.json();
+      if (!dialog.open) return;
+      list.innerHTML = files.length ? files.map(file => `<article><span>${escapeValue(file.name)}<small>${new Date(file.modified*1000).toLocaleString()} · ${Math.ceil(file.size/1024)} KB</small></span><button data-restore="${escapeValue(file.name)}">恢复</button></article>`).join('') : '<p>暂无备份，点击「保存备份」即可创建。</p>';
+    } catch { list.textContent = '无法读取项目备份。请使用 python3 dev-server.py 启动本地页面，仍可通过文件恢复备份。'; }
+  }
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  dialog.querySelector('[data-refresh]').onclick = refresh;
+  list.onclick = async event => {
+    const button = event.target.closest('[data-restore]');
+    if (!button || restoring) return;
+    restoring = true;
+    list.querySelectorAll('button').forEach(control => control.disabled = true);
+    try {
+      const response = await fetch(`/api/backups/${encodeURIComponent(button.dataset.restore)}`, {cache:'no-store'});
+      if (!response.ok) throw Error('读取备份失败');
+      const text = await response.text();
+      if (!dialog.open) return;
+      validate(JSON.parse(text));
+      const choice = await confirmBackupRestore();
+      if (!choice || !dialog.open) return;
+      if (choice === 'backup') {
+        const safety = await fetch('/api/backups', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(M.normalize(state))});
+        if (!safety.ok) throw Error('当前记录备份失败，已取消恢复');
+      }
+      if (!dialog.open) return;
+      await importFile(new File([text], button.dataset.restore, {type:'application/json'}));
+      dialog.close();
+    } catch (error) { notify(error.message || '备份无效，原记录未改动'); }
+    finally { restoring = false; list.querySelectorAll('button').forEach(control => control.disabled = false); }
+  };
+  dialog.addEventListener('close', () => retireDialog(dialog), {once:true});
+  document.body.append(dialog); dialog.showModal(); refresh();
 }
 document.querySelector('#storage-status').addEventListener('click', e => {
   const action = e.target.closest('[data-storage-action]')?.dataset.storageAction;
@@ -317,7 +397,7 @@ function render() {
   applyStoryPhase();
   try { sessionStorage.setItem(LOCAL_PAGE_KEY,page==='record'?'summary':page); } catch { /* Navigation memory is optional. */ }
   rememberRecordDraft();
-  if (page === 'record' || (page === 'summary' && state.roster.some(item => item.seed))) loadSeedEngine();
+  if (page === 'record' || (page === 'summary' && state.roster.some(item => item.seed || item.records.some(record => !record.deleted)))) loadSeedEngine();
   hideExpectationTip();
   app.classList.toggle('summary-page', page === 'summary');
   app.classList.toggle('select-page', page === 'select');
@@ -337,7 +417,7 @@ function render() {
 }
 function renderSelect() {
   app.innerHTML =
-    `<div class="toolbar"><label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${part3Switch()}${routeSwitch()}${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button class="import-zone" data-action="import">恢复备份</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
+    `<div class="toolbar"><label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${part3Switch()}${routeSwitch()}${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button data-action="backup-list">备份列表</button><button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
   document.querySelector('#search').value = query;
   const searchInput = app.querySelector('#search');
   searchInput.name = 'rigging-buddy-character-search';
@@ -459,6 +539,7 @@ function openSetupLevelDialog() {
 function setupExpectationRule(id) { return state.draftExpectations?.[id] || null; }
 function setupRuleText(rule) {
   if(!rule)return '属性期望未设置';
+  if(rule.type==='score')return `评分：合格 ≥ ${rule.satisfied}，优秀 ≥ ${rule.excellent}`;
   if(rule.type==='stat')return `${rule.stat}提升`;
   if(rule.type==='total')return `总点数 ${{gt:'>',gte:'≥',lt:'<',lte:'≤'}[rule.op]} ${rule.value}`;
   if(rule.type==='not')return `不满足（${setupRuleText(rule.child)}）`;
@@ -556,8 +637,7 @@ function renderLevels() {
   document.fonts?.ready.then(()=>{if(page==='levels')refreshSetupExpectationSummaries();});
 }
 function recordStats(stats) {
-  // HP closes the first line, left-aligned in its cell so it sits right after the dot like the names before it.
-  const groups = [[...STATS.slice(1, 5), 'HP'], STATS.slice(5)].map(group => group.filter(stat => stats.includes(stat))).filter(group => group.length);
+  const groups = [STATS.slice(0, 5), STATS.slice(5)].map(group => group.filter(stat => stats.includes(stat))).filter(group => group.length);
   return groups.length ? groups.map(group => `<span class="stat-line">${group.map(stat => `<span class="stat-name${stat === 'HP' ? ' stat-name-hp' : ''}">${stat}</span>`).join('<span class="stat-separator" aria-hidden="true"></span>')}</span>`).join('') : '<span class="stat-line">本次没有属性提升</span>';
 }
 function pencilIcon(className) {
@@ -684,7 +764,9 @@ function sortTarget(x, y, source) {
   app.querySelectorAll(selector).forEach(card => {
     if (movingIds(source.dataset.sortId).includes(card.dataset.sortId)) return;
     const rect = card.getBoundingClientRect();
-    const gap = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+    const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+    const dx = app.classList.contains('m-sort-mode') ? Math.max(rect.left - x, x - rect.right, 0) : 0;
+    const gap = dx * dx + dy * dy;
     if (gap < distance) { distance = gap; best = card; }
   });
   return best;
@@ -696,7 +778,7 @@ function updateSortMarker(gesture) {
   gesture.target = target;
   if (target) {
     const rect = target.getBoundingClientRect();
-    gesture.after = gesture.y >= rect.top + rect.height / 2;
+    gesture.after = app.classList.contains('m-sort-mode') ? gesture.x >= rect.left + rect.width / 2 : gesture.y >= rect.top + rect.height / 2;
     const rows = [...target.parentElement.children].filter(node => node.matches('[data-sort-id]'));
     const index = rows.indexOf(target);
     const neighbor = rows[index + (gesture.after ? 1 : -1)] || rows[index + (gesture.after ? -1 : 1)];
@@ -743,7 +825,7 @@ app.addEventListener('touchstart', e => {
   finishTouchSort();
   if (e.touches.length !== 1) return;
   const card = e.target.closest('.journal,.level-row');
-  if (card && e.target.closest('.drag-grip') && sortDragAllowed(e.target)) {
+  if (card && sortDragAllowed(e.target) && (e.target.closest('.drag-grip') || app.classList.contains('m-sort-mode'))) {
     touchSort = { card, target: null, after: false, identifier: e.touches[0].identifier, x: e.touches[0].clientX, y: e.touches[0].clientY };
     markMoving(card.dataset.sortId);
     positionDragPreview(touchSort.x, touchSort.y);
@@ -819,7 +901,7 @@ document.addEventListener('touchmove', clearTouchPress, { passive: true, capture
 window.addEventListener('blur', clearTouchPress);
 document.addEventListener('click', e => {
   // A click that lands on a hover preview (e.g. 属性期望) is a near-miss on its owner: keep edit mode so the user can retry.
-  if (page !== 'summary' || Date.now() < suppressGestureClickUntil || e.target.closest('.profession-picker,.expectation-tip')) return;
+  if (page !== 'summary' || Date.now() < suppressGestureClickUntil || e.target.closest('.profession-picker,.expectation-tip,.restart-character-dialog')) return;
   const control = e.target.closest('button,input,select,textarea,label,summary,a,[role="button"],[contenteditable]');
   const rowId = control ? e.target.closest('.journal')?.dataset.sortId : null;
   let changed = false;
@@ -856,6 +938,10 @@ window.addEventListener('pointerdown', e => {
   } else dismissSeedMessage(bubble.dataset.seedStatus);
 }, true);
 app.addEventListener('click', async e => {
+  const currentLevel = e.target.closest('[data-edit-current-level]');
+  if (currentLevel) { e.preventDefault();e.stopPropagation();await editCurrentLevel(currentLevel.dataset.editCurrentLevel);return; }
+  const rewind = e.target.closest('[data-rewind]');
+  if (rewind) { e.preventDefault();e.stopPropagation();await rewindCharacterProgress(rewind);return; }
   const rate = e.target.closest('.queue-exam');
   if (rate) { toggleCardHandDrawnMark(rate); return; }
   // With a better choice marked, clicking anywhere on the class name opens the choices; changing the class
@@ -871,6 +957,16 @@ app.addEventListener('click', async e => {
   if (mount) { e.preventDefault(); e.stopPropagation(); openRidePicker(mount); return; }
   if (e.target.matches('input[data-level-input]')) e.target.select();
   const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.evaluate) { showSeedEvaluation(b.dataset.evaluate); return; }
+  if (b.dataset.toggleProcessed) {
+    const id=b.dataset.toggleProcessed;
+    if(shownProcessedJournals.has(id)) {shownProcessedJournals.delete(id);clearProcessedCardHolds(state.roster.find(item=>item.id===id));}
+    else shownProcessedJournals.add(id);
+    renderSummary();
+    const rail=app.querySelector(`.journal[data-sort-id="${id}"] .records`);
+    if(rail) { stopRail(rail);const status=railState(rail);clearTimeout(status.returnTimer);status.returnUntil=0;status.autoPending=false;rail.scrollLeft=0;rail.scrollTop=0; }
+    return;
+  }
   if (b.dataset.expandRecords) {
     const journal = b.closest('.journal');
     setJournalExpanded(journal, !journal.classList.contains('records-expanded'));
@@ -932,6 +1028,11 @@ app.addEventListener('click', async e => {
   }
   if (b.dataset.edit && openSummaryRecord(b)) return;
   if (b.dataset.queue && openQueueRow(b)) return;
+  if (b.dataset.restartCharacter) {
+    b.disabled = true;
+    try { await restartCharacterRecording(b.dataset.restartCharacter); } finally { b.disabled = false; }
+    return;
+  }
   if (b.dataset.reseed) { runSeedSearch(b.dataset.reseed); return; }
   if (b.dataset.exam) { openExamRecommend(b.dataset.exam); return; }
   if (b.dataset.toggleEdit) {
@@ -966,6 +1067,16 @@ app.addEventListener('click', async e => {
   }
   updateRecordFromButton(b);
   const action = b.dataset.action;
+  if (action === 'sort-by-class') {
+    const people = visibleRoster(), ids = new Set(people.map(item=>item.id));
+    const sorted = window.RiggingActions.sortByClass(state, people);
+    let index = 0;
+    rememberListPosition();
+    state.roster = state.roster.map(item=>ids.has(item.id) ? sorted[index++] : item);
+    returnToSummary();
+    notify('已按剑士、斗士、猎兵、士兵、飞行、魔法分组，同职业相邻');
+    return;
+  }
   if (action === 'clear-skipped') {
     if (!visibleRoster().some(item => M.live(item).some(record => record.status === 'skipped'))) return;
     if (!await confirmRecordDeletion('是否清空所有已跳过记录？', '清空')) return;
@@ -1012,6 +1123,8 @@ app.addEventListener('click', async e => {
   }
   if (action === 'next' || action === 'finish') saveRecord(action === 'next');
   if (action === 'export') exportBackup();
+  if (action === 'backup-list') showBackupList();
+  if (action === 'download-backup') downloadBackup();
   if (action === 'import') document.querySelector('#import-file').click();
 });
 let importRequest = 0;
@@ -1080,10 +1193,10 @@ function finishMouseSort(commit = false) {
   mouseSort = null;
 }
 /* Desktop sorts by dragging a card or its grip. The phone layout (any pointer, below 1750px) has no direct
-   dragging on step 3: it sorts only in its 排序 list, by the grip. */
+   dragging on step 3: it sorts only in its avatar grid, by dragging a portrait. */
 function sortDragAllowed(target) {
   if (!UI_MEDIA.mobileShell.matches || page !== 'summary') return true;
-  return app.classList.contains('m-sort-mode') && Boolean(target.closest('.drag-grip'));
+  return app.classList.contains('m-sort-mode') && Boolean(target.closest('.journal'));
 }
 function mouseSortTarget(target) {
   if (!sortDragAllowed(target)) return null;
@@ -1205,6 +1318,7 @@ function checkRecordDraft(d, data) {
   // Snapshots from before mounts existed have neither field.
   d.ride ??= null; d.rides ??= {};
   if (d.ride !== null) M.validRide(d.ride, window.PROFESSIONS.mountOf[d.profession] || null);
+  if (d.ratingSource === 'auto') d.happy = M.evaluate(window.RiggingActions.draftRule(data, d), d.stats, d.plus2);
   return true;
 }
 // One unsaved upgrade input, outside the save and backups. `open` means the page was

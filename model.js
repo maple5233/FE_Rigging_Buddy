@@ -19,6 +19,13 @@ window.RiggingModel = (() => {
     });
   }
   const nextLevel = item => (item.initialLevel ?? 0) + live(item).filter(r => r.status !== 'skipped').length + 1;
+  function currentLevel(item) {
+    if (!Number.isInteger(item.initialLevel)) return null;
+    // Unmarked observations advance the prediction sequence, but are not confirmed game progress.
+    const upgraded = row => !row.deleted && row.status === 'upgraded';
+    return item.initialLevel + live(item).filter(upgraded).length
+      + Object.values(item.seed?.rows || {}).filter(upgraded).length;
+  }
   // A person cannot leave Part 3, so everything after a Part 3 level-up marked 已升级 is Part 3.
   // Parallel to live(item). part3Only people always count as Part 3.
   function recordParts(item, part3Only = false) {
@@ -50,7 +57,12 @@ window.RiggingModel = (() => {
     let count = 0;
     function visit(node, depth) {
       if (!node || typeof node !== 'object' || ++count > limits.ruleNodes || depth > limits.ruleDepth) throw Error('条件过多或层级过深，请简化');
-      if (node.type === 'stat') { if (!stats.includes(node.stat)) throw Error('未知属性'); }
+      if (node.type === 'score') {
+        if (depth !== 0 || !node.weights || typeof node.weights !== 'object' || Array.isArray(node.weights) ||
+            Object.entries(node.weights).some(([stat, value]) => !stats.includes(stat) || !Number.isFinite(value) || value < 0 || value > 100) ||
+            !Object.values(node.weights).some(value => value > 0) || !Number.isFinite(node.satisfied) || node.satisfied <= 0 ||
+            !Number.isFinite(node.excellent) || node.excellent <= node.satisfied || node.excellent > 1800) throw Error('评分需设置正权重，且 0 < 合格分 < 优秀分 ≤ 1800');
+      } else if (node.type === 'stat') { if (!stats.includes(node.stat)) throw Error('未知属性'); }
       else if (node.type === 'total') {
         if (!['gt', 'gte', 'lt', 'lte'].includes(node.op) || !Number.isInteger(node.value) || node.value < (node.op === 'lt' ? 1 : 0) || node.value > (node.op === 'gt' ? 8 : 9)) throw Error('总点数条件不正确');
       } else if (node.type === 'not') visit(node.child, depth + 1);
@@ -100,9 +112,47 @@ window.RiggingModel = (() => {
     visit(rule, 0);
     return { nodes, depth };
   }
-  function evaluate(rule, raised) {
+  function scoreReference(weights) {
+    const maximum = stats.reduce((sum, stat) => sum + (weights[stat] ?? 0), 0);
+    if (!Number.isFinite(maximum)) return null;
+    return { maximum, satisfied: Math.floor(maximum / 2), excellent: Math.ceil(maximum * 3 / 4) };
+  }
+  function scorePreset(name = 'physical') {
+    const profiles = {
+      physical: { 力量: 4, 魔力: 0, 速度: 5, 技巧: 5, 幸运: 4 },
+      magic: { 力量: 0, 魔力: 4, 速度: 5, 技巧: 5, 幸运: 4 },
+      mixed: { 力量: 4, 魔力: 4, 速度: 5, 技巧: 5, 幸运: 4 },
+      shield: { 力量: 5, 技巧: 5, 防守: 5 },
+      dual: { 力量: 3, 速度: 3, 技巧: 3, 防守: 5, 魔防: 5 },
+      dualMagic: { 魔力: 3, 速度: 3, 技巧: 3, 防守: 5, 魔防: 5 }
+    };
+    const weights = { ...Object.fromEntries(stats.map(stat => [stat, stat === '魅力' ? 0 : 1])), ...profiles[name] };
+    const reference = scoreReference(weights);
+    return { type: 'score', weights, satisfied: reference.satisfied, excellent: reference.excellent };
+  }
+  // Upgrade only the previous preset cutoffs; keep hand-edited thresholds intact.
+  function refreshScorePreset(rule) {
+    if (rule?.type !== 'score') return false;
+    const preset = ['physical', 'magic', 'mixed', 'shield', 'dual', 'dualMagic'].map(scorePreset)
+      .find(preset => stats.every(stat => (rule.weights[stat] || 0) === preset.weights[stat]));
+    const maximum = Object.values(rule.weights).reduce((sum, weight) => sum + weight, 0);
+    if (!preset || rule.satisfied !== Math.round(maximum / 2) || rule.excellent !== Math.round(maximum * 3 / 4)) return false;
+    const changed = rule.satisfied !== preset.satisfied || rule.excellent !== preset.excellent;
+    rule.satisfied = preset.satisfied; rule.excellent = preset.excellent;
+    return changed;
+  }
+  function scoreResult(rule, raised, plus2 = []) {
+    if (rule?.type !== 'score') return null;
+    // +2 gains count twice; duplicate stat names in an input never count twice.
+    const value = Math.round([...new Set(raised)].reduce((sum, stat) => sum + (rule.weights[stat] || 0) * (plus2.includes(stat) ? 2 : 1), 0) * 1000) / 1000;
+    const grade = value >= rule.excellent ? 'excellent' : value >= rule.satisfied ? 'satisfied' : 'poor';
+    const maximum = scoreReference(rule.weights)?.maximum || 0;
+    return { value, percentage: maximum > 0 ? Math.round(value / maximum * 100) : 0, grade, label: { excellent: '优秀', satisfied: '合格', poor: '欠佳' }[grade] };
+  }
+  function evaluate(rule, raised, plus2 = []) {
     // The default always decides: 4 points and up is satisfied.
     if (!rule) return raised.length >= 4;
+    if (rule.type === 'score') return scoreResult(rule, raised, plus2).grade !== 'poor';
     if (rule.type === 'stat') return raised.includes(rule.stat);
     if (rule.type === 'not') return !evaluate(rule.child, raised);
     if (rule.type === 'all') return rule.children.every(n => evaluate(n, raised));
@@ -188,6 +238,7 @@ window.RiggingModel = (() => {
     const ids = new Set(), recordIds = new Set();
     let recordCount = 0;
     function metadata(object) {
+      if (object.randomSeed !== undefined && (!Number.isInteger(object.randomSeed) || object.randomSeed < 0 || object.randomSeed > 0xffffffff)) throw Error('记录种子不正确');
       for (const key of ['createdAt', 'updatedAt', 'deletedAt', 'deletionBatch']) {
         if (object[key] !== undefined && (typeof object[key] !== 'string' || object[key].length > 128)) throw Error('记录信息不正确');
       }
@@ -225,6 +276,7 @@ window.RiggingModel = (() => {
         automaticUnlocks.add(name);
       };
       ids.add(item.id); rangesValid(item.expectations); seedValid(item.seed, validateSkipUnlock);
+      const revisedScores = new Set((item.expectations || []).filter(range => refreshScorePreset(range.rule)).map(range => range.rule));
       if (item.deleted !== undefined && typeof item.deleted !== 'boolean') throw Error('删除标记不正确');
       let last = 0, legacyLevel = (item.initialLevel ?? 0) + 1;
       for (const r of item.records) {
@@ -257,6 +309,7 @@ window.RiggingModel = (() => {
         // Only the old default left a record waiting (4 points); the default now counts that as satisfied.
         if (r.ratingPending) r.happy = true;
         delete r.ratingPending;
+        if (!r.deleted && r.ratingSource === 'auto' && revisedScores.has(ruleAt(item, r.seq))) r.happy = evaluate(ruleAt(item, r.seq), r.stats, r.plus2);
         delete r.level; last = r.seq; recordIds.add(r.id);
       }
     }
@@ -266,6 +319,7 @@ window.RiggingModel = (() => {
       // Incomplete text is a setup draft; keep it editable after reopening.
       if (!characterIds.includes(id) || !(typeof value === 'string' && value.length <= 80 || Number.isInteger(value) && value >= 1 && value <= 99)) throw Error('初始等级不正确');
     }
+    if (data.dlc !== undefined && typeof data.dlc !== 'boolean') throw Error('DLC 开关不正确');
     if (data.part3 !== undefined && typeof data.part3 !== 'boolean') throw Error('第3部开关不正确');
     if (data.route !== undefined && !['kai', 'other'].includes(data.route)) throw Error('路线不正确');
     if (data.recommendTier !== undefined && (!data.recommendTier || typeof data.recommendTier !== 'object' || Array.isArray(data.recommendTier)
@@ -285,9 +339,12 @@ window.RiggingModel = (() => {
     rideMapValid(data.rideMemory, characterIds);
     if (data.draftExpectations !== undefined) {
       if (!data.draftExpectations || typeof data.draftExpectations !== 'object' || Array.isArray(data.draftExpectations)) throw Error('待设置期望不正确');
-      for (const [id, rule] of Object.entries(data.draftExpectations)) { if (!characterIds.includes(id)) throw Error('未知人物'); validRule(rule); }
+      for (const [id, rule] of Object.entries(data.draftExpectations)) { if (!characterIds.includes(id)) throw Error('未知人物'); validRule(rule); refreshScorePreset(rule); }
     }
-    if (data.expectationTemplates !== undefined) validateExpectationTemplates(data.expectationTemplates);
+    if (data.expectationTemplates !== undefined) {
+      validateExpectationTemplates(data.expectationTemplates);
+      data.expectationTemplates.forEach(template => refreshScorePreset(template.rule));
+    }
     return normalize({ ...data, version: 2, selection: data.selection || [], initialLevels: data.initialLevels || {} });
   }
   /* Required fields are always written, so no part of the app has to guess what a missing one means.
@@ -311,5 +368,5 @@ window.RiggingModel = (() => {
     }
     return data;
   }
-  return { stats, limits, copy, uid, live, nextSeq, level, displayLevels, nextLevel, recordParts, seedChain, ruleAt, validRule, directRuleStat, validExpectationDraft, templateNameLimit, ruleSize, evaluate, setRule, validRide, renameClass, migrate, normalize };
+  return { stats, limits, copy, uid, live, nextSeq, level, displayLevels, nextLevel, currentLevel, recordParts, seedChain, ruleAt, validRule, directRuleStat, validExpectationDraft, templateNameLimit, ruleSize, scoreReference, scorePreset, scoreResult, evaluate, setRule, validRide, renameClass, migrate, normalize };
 })();

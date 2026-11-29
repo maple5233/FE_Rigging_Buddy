@@ -28,7 +28,8 @@ function returnToSummary() {
     : null;
   if (rail && rail.scrollWidth > rail.clientWidth) {
     // Align the latest card with the right edge, excluding the rail's trailing spacer.
-    const latest = rail.querySelector('.record-chip:last-child');
+    const latest = recordRailCards(rail).at(-1);
+    if (!latest) return;
     const target = rail.scrollLeft + latest.getBoundingClientRect().right
       - rail.getBoundingClientRect().left - rail.clientWidth;
     const previousLeft = previous.position * railState(rail).step;
@@ -39,8 +40,7 @@ function returnToSummary() {
     }
     moveRail(rail, target, 0);
     const status = railState(rail);
-    status.autoPending = true;
-    scheduleRecordReturn(rail);
+    status.autoPending = false;
   }
 }
 function openSummaryRecord(b) {
@@ -59,8 +59,10 @@ function openSummaryRecord(b) {
     const previous = b.querySelector('.record-overlay');
     const previousBackground = previous && getComputedStyle(previous).backgroundColor;
     window.RiggingActions.cycleRecordStatus(record, item);
+    holdProcessedCard(item,false,record.id,record.status);
     status.retiring = desktopRecords.matches && !compactRecords(item) && b.closest('.journal').matches('.has-record-rail:not(.records-expanded)');
     returnToSummary();
+    refocusVisibleRecord(item.id,b);
     const overlay = motionAllowed() && app.querySelector(`.record-chip[data-edit="${item.id}"][data-index="${index}"] .record-overlay`);
     if (overlay) overlay.animate(previousBackground
       ? { backgroundColor: [previousBackground, getComputedStyle(overlay).backgroundColor] }

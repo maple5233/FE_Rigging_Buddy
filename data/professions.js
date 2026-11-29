@@ -33,6 +33,13 @@ window.PROFESSIONS = (() => {
     '烈骏神将':'the-cavalier', '圣转神将':'the-avatar',
     '欺诈师':'trickster', '觉者':'enlightened', '系尔':'seere', '巴伊波·卡哈':'badb-catha'
   };
+  const swordClasses = new Set(['剑客', '侍道', '舞者', '刀剑将领', '高阶墓志铭', '刃辉神将', '神乐神将']);
+  const sortGroups = [
+    { name:'剑士组', names:rows.flatMap(row=>row[0]).filter(name=>swordClasses.has(name)) },
+    { name:'斗士组', names:rows.flatMap(row=>row[0]).filter(name=>!swordClasses.has(name)) },
+    ...['猎兵组', '士兵组', '飞行组', '魔法组'].map((name,index)=>({ name, names:rows.flatMap(row=>row[index+1]) })),
+    { name:'基础职业', names:base }
+  ];
   // The two top tiers and the elephant rider open only in Part 3.
   const part3Only = new Set(['战象兵', ...rows[3].flat(), ...rows[4].flat()]);
   const mounts = {
@@ -43,7 +50,8 @@ window.PROFESSIONS = (() => {
     elephant: ['战象兵']
   };
   const mountOf = Object.fromEntries(Object.entries(mounts).flatMap(([kind, names]) => names.map(name => [name, kind])));
-  return { families, tiers, base, rows, icons, part3Only, mountOf, names: [...new Set([...base, ...rows.flat(2)])] };
+  const dlc = new Set(['欺诈师', '系尔', '巴伊波·卡哈', '觉者']);
+  return { families, tiers, base, rows, sortGroups, icons, part3Only, dlc, mountOf, names: [...new Set([...base, ...rows.flat(2)])] };
 })();
 
 /* The game's assignable mounts; each default mount is the "no assignment" state instead. */

@@ -1378,9 +1378,10 @@ button.danger {
 .record-chip.upgraded {
   border-color: var(--gold);
 }
-/* Slightly see-through, as on the mobile board: the rating shows faintly under it, the text above keeps its muted gold. */
+/* Completed content stays behind a strong mask so the status remains the visual focus. */
 .upgrade-overlay {
-  background: rgba(73,62,43,.88);
+  z-index: 2;
+  background: rgba(73,62,43,.96);
   color: #ffe8ad;
 }
 .record-chip.upgraded>div,.record-chip.upgraded>strong {
@@ -2760,7 +2761,7 @@ button,summary,a,[role="button"],[data-initial-level] {
     box-shadow: 0 0 0 1px var(--gold);
   }
   button.record-chip.upgraded:hover .upgrade-overlay {
-    background: rgba(85,71,47,.88);
+    background: rgba(85,71,47,.96);
   }
 }
 .level-error {
@@ -5172,9 +5173,7 @@ button.exam-detail-unlock[aria-pressed="true"] { color:var(--muted); }
 /* A card's missing class (暂无兵种) reads like a class name in the card's own colour, as on the mobile board,
    not the bright placeholder gold of the record page. */
 .record-chip>div>.profession-field .profession-placeholder { color:inherit; }
-/* 已升级: LV, class, growth, stats and a forecast's pass rate stay readable above the mask in muted gold; the
-   rating shows faintly under it, as on 已跳过 and the mobile board, so LV and class rise one by one instead of
-   the whole first row. */
+/* Completed details use muted colours beneath the status mask, including nested percentage labels. */
 .record-chip.upgraded>div { z-index:auto; }
 .record-chip.upgraded>div>:not(.rating-toggle) { position:relative; z-index:1; }
 .record-chip.upgraded>div>.rating-toggle { visibility:visible; }
@@ -5791,3 +5790,125 @@ input,textarea {
     display: none;
   }
 }
+
+/* Weighted expectations reuse the existing dialog palette and controls. */
+.score-modes, .score-presets { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.score-modes [aria-pressed="true"] { color:var(--gold); border-color:var(--gold); background:var(--surface-dialog); }
+.score-weights { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.score-weights label, .score-thresholds label { display:flex; flex-direction:column; gap:6px; color:var(--gold); }
+.score-weights input, .score-thresholds input { width:100%; min-width:0; box-sizing:border-box; }
+.score-thresholds { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:20px 0 12px; }
+.score-description p { margin:8px 0; line-height:1.6; }
+.score-badge { display:block; font:12px var(--font-body, sans-serif); line-height:1.5; white-space:nowrap; }
+.score-excellent { color:var(--gold); }
+.score-satisfied { color:var(--green); }
+.score-poor { color:var(--red); }
+.record-score { text-align:center; }
+.record-score .score-badge { font-size:16px; padding-bottom:8px; }
+.record-class-help { font-size:12px; line-height:1.6; margin:8px 0; }
+@media (max-width:480px) { .score-weights { gap:10px; } .score-presets button { padding:8px 10px; } }
+
+button.record-chip.score-excellent-record,
+button.record-chip.score-excellent-record:hover,
+.stat-panel.score-excellent-record { border-color:var(--gold); }
+
+/* On-demand seed evaluation and local backup browser. */
+.evaluation-dialog { padding:24px; width:min(960px,96vw); max-height:92dvh; overflow-y:auto; }
+.backup-dialog { padding:24px; width:min(760px,94vw); max-height:85dvh; overflow-y:auto; }
+.evaluation-dialog h3 { margin:24px 0 10px; color:var(--gold); }
+.evaluation-note,.evaluation-weights { font-size:.85em; line-height:1.7; opacity:.8; }
+.evaluation-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:18px 0; }
+.evaluation-fields label,.evaluation-stage>label { display:grid; grid-template-rows:auto 44px; gap:8px; font-size:.9em; min-width:0; align-content:end; }
+.evaluation-dialog input[type="number"],.evaluation-dialog select { width:100%; min-width:0; box-sizing:border-box; height:44px; padding:10px 12px; line-height:22px; border:1px solid var(--line); border-radius:8px; background:var(--surface-input); color:inherit; font:inherit; }
+.evaluation-dialog input[readonly] { opacity:.65; }
+.evaluation-dialog select {
+  -webkit-appearance:none;
+  appearance:none;
+  padding-right:36px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none' stroke='%23cad5cc' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 12px center;
+  background-size:12px 12px;
+}
+.evaluation-dialog input[type="checkbox"] { accent-color:var(--gold); }
+.evaluation-stage { display:grid; grid-template-columns:minmax(0,2fr) 80px minmax(0,1.5fr) 80px 56px; gap:12px; align-items:end; padding:16px 0; border-bottom:1px solid var(--line); }
+.evaluation-stage .early-field,.evaluation-stage .unlocked-field { display:none; }
+.is-rig .evaluation-stage { grid-template-columns:minmax(0,1.6fr) 70px 70px minmax(0,1.3fr) 66px 80px 56px; }
+.is-rig .evaluation-stage .early-field { display:grid; }
+.is-rig .evaluation-stage .unlocked-field { display:flex; flex-direction:row; align-items:center; }
+.evaluation-dialog .evaluation-check { display:flex; flex-direction:row; gap:8px; align-items:center; margin:12px 0; }
+.target-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.target-grid label { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.target-grid label span { grid-column:1/-1; }
+.evaluation-grades { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.evaluation-grades article { border:1px solid var(--gold); border-radius:12px; padding:15px; }
+.evaluation-grades strong { display:block; font-size:2.6em; color:var(--gold); }
+.evaluation-grades p { font-size:.8em; }
+.evaluation-result p { line-height:1.7; overflow-wrap:anywhere; }
+.evaluation-table { overflow-x:auto; margin-top:16px; }
+.evaluation-table table { width:100%; border-collapse:collapse; font-size:.85em; }
+.evaluation-table th,.evaluation-table td { text-align:left; padding:10px; border-bottom:1px solid var(--line); }
+.backup-list article { display:flex; gap:14px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); padding:14px 0; }
+.backup-list article span { min-width:0; overflow-wrap:anywhere; }
+.backup-list small { display:block; opacity:.7; margin-top:5px; }
+@media(max-width:600px) {
+  .evaluation-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .evaluation-stage,.is-rig .evaluation-stage { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .target-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .evaluation-grades { grid-template-columns:1fr; }
+  .evaluation-dialog { padding:18px; }
+}
+
+.evaluation-dialog:not(.is-rig) .unlocked-field { display:none; }
+.evaluation-stage:first-child [data-remove-stage] { visibility:hidden; }
+.evaluation-result:not(:empty) { margin-top:24px; border-top:1px solid var(--line); }
+
+.evaluation-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.evaluation-stage>[data-remove-stage] { height:44px; align-self:end; padding:8px; }
+.evaluation-dialog .evaluation-stage .evaluation-check { margin:0; height:44px; white-space:nowrap; justify-content:flex-start; }
+.evaluation-dialog input[type="checkbox"] { width:16px; height:16px; margin:0; flex:none; }
+.evaluation-dialog .target-grid label>span { display:flex; align-items:center; justify-content:flex-start; gap:8px; }
+.evaluation-dialog [data-add-stage] { margin-top:12px; }
+.evaluation-dialog .choice-actions { margin-top:20px; padding:16px 0 0; background:transparent; }
+@media(max-width:760px) {
+  .evaluation-stage,.is-rig .evaluation-stage { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .evaluation-heading { align-items:flex-start; }
+  .evaluation-heading button { flex:none; }
+}
+
+.score-thresholds small { margin-left:6px; color:var(--muted); font-size:12px; font-weight:400; white-space:nowrap; }
+
+.restart-character-dialog { width:min(480px,94vw); padding:24px; overflow-y:auto; }
+.restart-character-dialog p { line-height:1.7; }
+.restart-character-dialog label { display:flex; flex-direction:column; gap:8px; }
+.restart-character-dialog input { width:100%; }
+.restart-character-dialog .choice-actions { padding:16px 0 0; }
+
+#app.summary-page .journal:not(.processed-visible):not(.records-editing) .record-chip:is(.upgraded,.skipped):not(.processed-hold) { display:none; }
+.journal-actions { flex-wrap:wrap; }
+.journal-actions>.processed-toggle { color:var(--muted); font-size:12px; }
+.processed-empty { grid-column:1/-1; padding:16px 8px; color:var(--muted); font-size:13px; text-align:center; }
+
+.journal-head .current-state>span { margin:0; }
+@media(width >= 1750px) {
+  main.summary-page .journal-head .journal-info>.current-state { height:auto; min-height:40px; font-size:12px; line-height:20px; }
+  main.summary-page .journal-head .current-state>span { display:block; }
+  main.summary-page .journal-actions>.processed-toggle { min-width:108px; padding-inline:6px; white-space:nowrap; }
+}
+
+#app.summary-page .journal-head :is(.current-profession-control,.current-level-control) { position:relative; display:inline-flex; align-items:center; gap:4px; min-width:0; min-height:24px; height:24px; margin:0; padding:0; border:0; border-radius:4px; background:transparent; color:inherit; font:inherit; line-height:20px; white-space:nowrap; cursor:pointer; }
+#app.summary-page .journal-head :is(.current-profession-control,.current-level-control):hover { color:var(--gold); }
+.current-profession-pencil { width:12px; height:12px; flex:none; color:var(--gold); }
+
+/* Keep result-specific mount requirements visible when the mobile picker folds ride controls. */
+.better-ride-requirement { display:block; margin:3px 0 4px 36px; color:var(--muted); font-size:12px; line-height:1.6; white-space:normal; }
+.dlc-switch[aria-pressed="true"] { border-color:var(--gold); color:var(--gold); }
+
+.score-badge .random-score { display:inline; margin-left:8px; color:var(--muted); font-weight:normal; }
+
+.sort-avatar { display:none; }
+
+.record-chip.editable:has(.record-rewind) { padding-bottom:40px !important; }
+.record-rewind { position:absolute; left:10px; bottom:7px; z-index:3; display:inline-block; padding:3px 9px; border:1px solid var(--gold); border-radius:5px; background:var(--panel); color:var(--gold); font:12px/20px var(--font-body,sans-serif); white-space:nowrap; }
+.record-rewind:hover { filter:brightness(1.15); }
+.record-rewind[aria-disabled="true"] { opacity:.5; pointer-events:none; }
