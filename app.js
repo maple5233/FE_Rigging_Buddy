@@ -285,6 +285,9 @@ function backupFilename() {
   const suffix = ((now.getTime() + random) % (36 ** 5)).toString(36).padStart(5, '0');
   return `Rigging-Buddy-${date}_${time}_${suffix}.json`;
 }
+function hasLocalBackupServer() {
+  return typeof location !== 'undefined' && ['127.0.0.1', 'localhost', '::1'].includes(location.hostname);
+}
 function serializeBackupPayload() {
   if (typeof slotStore !== 'undefined' && slotStore?.exportBundle) {
     return JSON.stringify(slotStore.exportBundle(activeSlotId, state), null, 2);
@@ -446,7 +449,7 @@ function render() {
 }
 function renderSelect() {
   app.innerHTML =
-    `<div class="toolbar">${typeof slotTriggerMarkup === 'function' ? slotTriggerMarkup() : ''}<label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button data-action="backup-list">备份列表</button><button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
+    `<div class="toolbar">${typeof slotTriggerMarkup === 'function' ? slotTriggerMarkup() : ''}<label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}${hasLocalBackupServer() ? '<button data-action="backup-list">备份列表</button>' : ''}<button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
   document.querySelector('#search').value = query;
   const searchInput = app.querySelector('#search');
   searchInput.name = 'rigging-buddy-character-search';
