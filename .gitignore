@@ -9,6 +9,7 @@ __pycache__/
 scripts/
 /tools/
 *.md
+!/README.md
 !/docs/*.md
 /requirements-dev.txt
 /test_support.py
