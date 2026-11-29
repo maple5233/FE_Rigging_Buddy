@@ -9,7 +9,7 @@ function slotTriggerMarkup() {
   const saviorBtn = isSaviorSlot(slot)
     ? `<button type="button" class="savior-pick-btn" data-action="savior-pick">跨线选种</button>`
     : '';
-  return `<button type="button" class="slot-switch-btn" data-action="slots" aria-haspopup="dialog" title="切换或管理路线存档槽">存档：${escapeValue(label)}</button>${saviorBtn}`;
+  return `<button type="button" class="slot-switch-btn" data-action="slots" aria-haspopup="dialog" title="切换或管理路线存档槽">${escapeValue(label)} ▾</button>${saviorBtn}`;
 }
 
 function openSlotManager() {

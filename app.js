@@ -97,13 +97,8 @@ function part3Switch() {
   const on = state.part3 === true, locked = part3Locked();
   return `<div class="part3-segment" role="radiogroup" aria-label="剧情范围"><label title="${locked ? '列表里都是第3部人物，添加人物时才能切换' : '不显示第3部的人物和兵种'}"><input id="part3-off" type="radio" name="part3" value="off" ${on ? '' : 'checked'} ${locked ? 'disabled' : ''}><span>第1-2部</span></label><label title="显示第3部的人物和兵种"><input id="part3-on" type="radio" name="part3" value="on" ${on ? 'checked' : ''}><span>第3部</span></label></div>`;
 }
-/* 第1-2部 only. On 凯伊's route mounted classes have rides; on the others they have none, so no ride is asked
-   for or counted (core/actions.js rideKind). */
-function routeSwitch() {
-  if (state.part3 === true) return '';
-  const other = state.route === 'other';
-  return `<div class="route-segment" role="radiogroup" aria-label="路线"><label title="骑兵单位可以选配属"><input type="radio" name="route" value="kai" ${other ? '' : 'checked'}><span>凯伊线</span></label><label title="骑兵单位都没有配属，不用选也不计算"><input type="radio" name="route" value="other" ${other ? 'checked' : ''}><span>其他线</span></label></div>`;
-}
+/* Story phase and route mount rules now follow the active route save slot. */
+function routeSwitch() { return ''; }
 /* 推荐: a stepped slider capping the class tier the summary recommends (the better-choice mark, and where
    其他选择 starts filtering). Picking a class is never limited by it. */
 function recommendText(cap, top) { return cap >= top ? '全部职业' : `${TIER_LABELS[cap]}及以下职业`; }
@@ -451,7 +446,7 @@ function render() {
 }
 function renderSelect() {
   app.innerHTML =
-    `<div class="toolbar"><label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${part3Switch()}${routeSwitch()}${typeof slotTriggerMarkup === 'function' ? slotTriggerMarkup() : ''}${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button data-action="backup-list">备份列表</button><button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
+    `<div class="toolbar">${typeof slotTriggerMarkup === 'function' ? slotTriggerMarkup() : ''}<label class="search"><svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="10.5" cy="10.5" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="search" aria-label="搜索人物名字"></label>${visibleRoster().length ? '<button data-action="summary">返回</button>' : `${storyRoster().some(item => item.deleted) ? '<button data-action="undo-delete">撤回删除</button>' : ''}<button data-action="backup-list">备份列表</button><button class="import-zone" data-action="import">导入文件</button>`}</div><div class="character-grid" id="character-grid"></div><div class="bottom-bar"><span id="selected-count"></span><button class="primary" id="choose-next" data-action="levels">下一步 · 设置等级</button></div>`;
   document.querySelector('#search').value = query;
   const searchInput = app.querySelector('#search');
   searchInput.name = 'rigging-buddy-character-search';
@@ -658,7 +653,7 @@ window.addEventListener('resize',refreshSetupExpectationSummaries);
 function renderLevels() {
   setupLevelEdit=null;
   app.innerHTML=`<section class="levels">
-    <div class="toolbar setup-toolbar">${part3Switch()}${routeSwitch()}<button data-action="batch" aria-haspopup="dialog">全部设置等级</button><button data-profession data-setup-profession="" aria-haspopup="dialog">全部设置兵种</button>${selectionToolbar()}</div>
+    <div class="toolbar setup-toolbar">${typeof slotTriggerMarkup === 'function' ? slotTriggerMarkup() : ''}<button data-action="batch" aria-haspopup="dialog">全部设置等级</button><button data-profession data-setup-profession="" aria-haspopup="dialog">全部设置兵种</button>${selectionToolbar()}</div>
     <div class="table-head"><span class="setup-name-heading">人物</span><span class="setup-profession-heading">兵种</span><span class="setup-level-heading">当前等级</span><span class="setup-expectation-heading">属性期望</span></div>
     ${state.selection.map(id=>{const c=char(id);return `<div class="level-row" draggable="false" data-sort-id="${id}" tabindex="0" aria-label="${c.name}，拖动排序，或按 Alt 加上下方向键">
       <span class="drag-grip" aria-hidden="true">${dragGrip()}</span>

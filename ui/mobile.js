@@ -95,6 +95,10 @@
     const leading = [], trailing = [];
     const find = selector => app.querySelector(selector);
     if (page === 'select') {
+      if (typeof activeSlotEntry === 'function') {
+        const slot = activeSlotEntry();
+        leading.push(local('slots', { label: `${slot ? slot.name : '存档1'} ▾`, kind: 'm-nav-slot', aria: '切换或管理路线存档槽' }));
+      }
       const back = find('.toolbar [data-action="summary"]');
       if (back) leading.push(proxy(back, { label: '记录', icon: ICONS.back, kind: 'm-back', aria: '返回升级记录' }));
       const undo = find('.toolbar [data-action="undo-delete"]');
@@ -107,6 +111,13 @@
       const back = find('.bottom-bar [data-action="select"]');
       if (back) leading.push(proxy(back, { label: '选择', icon: ICONS.back, kind: 'm-back', aria: '返回选择人物' }));
     } else if (page === 'summary') {
+      if (typeof activeSlotEntry === 'function') {
+        const slot = activeSlotEntry();
+        leading.push(local('slots', { label: `${slot ? slot.name : '存档1'} ▾`, kind: 'm-nav-slot', aria: '切换或管理路线存档槽' }));
+        if (typeof isSaviorSlot === 'function' && isSaviorSlot(slot) && !sortMode && !app.classList.contains('multi-select-mode')) {
+          leading.push(local('savior-pick', { label: '跨线选种', kind: 'm-nav-savior', aria: '跨线选种' }));
+        }
+      }
       leading.push(local('sort', { label: sortMode ? '完成' : '排序', kind: sortMode ? 'strong' : '', aria: sortMode ? '完成排序' : '调整人物顺序', pressed: sortMode }));
       const multi = !sortMode && !app.classList.contains('multi-select-mode') ? find('.selection-toolbar [data-action="multi-select"]') : null;
       if (multi) leading.push(proxy(multi, { label: '多选', aria: '多选人物' }));
@@ -219,7 +230,9 @@
       return;
     }
     const action = button.dataset.mobileAction;
-    if (action === 'sort') setSortMode(!sortMode);
+    if (action === 'slots') { if (typeof openSlotManager === 'function') openSlotManager(); }
+    else if (action === 'savior-pick') { if (typeof openSaviorSeedPicker === 'function') void openSaviorSeedPicker(); }
+    else if (action === 'sort') setSortMode(!sortMode);
     else if (action === 'settings') {
       settingsOpen = !settingsOpen;
       app.classList.toggle('m-settings-entering', settingsOpen);

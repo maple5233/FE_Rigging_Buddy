@@ -5935,7 +5935,9 @@ button.record-chip.score-excellent-record:hover,
 .record-rewind[aria-disabled="true"] { opacity:.5; pointer-events:none; }
 
 /* Route save slots and Savior cross-route seed picker. */
+.summary-slot-bar { display:inline-flex; align-items:center; gap:6px; margin-right:6px; }
 .slot-switch-btn, .savior-pick-btn { white-space:nowrap; }
+.slot-switch-btn { border-color:rgb(216 195 148 / .45); color:var(--gold); }
 .savior-pick-btn { border-color:var(--gold); color:var(--gold); }
 .slot-dialog { width:min(560px, 94vw); }
 .slot-hint { margin:0 0 10px; color:var(--muted); font-size:12px; line-height:1.5; }
