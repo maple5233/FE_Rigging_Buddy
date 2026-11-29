@@ -14,13 +14,17 @@ const characterIds = CHARACTERS.map(c => c.id);
 const fresh = () => ({ version: 2, part3: true, route: 'kai', roster: [{ id: 'c004', deleted: false, initialLevel: 53, initialProfession: '烈骏神将', expectations: [], records: [] }] });
 
 test('weighted score boundaries, zero weights, fractional weights and +2', () => {
-  const rule = { type: 'score', weights: { 力量: 3, 速度: 3, 技巧: 2 }, satisfied: 5, excellent: 8 };
+  const rule = { type: 'score', weights: { 力量: 3, 速度: 3, 技巧: 2 }, satisfiedPercent: 40, excellentPercent: 75 };
   assert.equal(M.scoreResult(rule, ['力量']).value, 3);
+  assert.equal(M.scoreResult(rule, ['力量']).label, '欠佳');
   assert.equal(M.scoreResult(rule, ['力量', '技巧']).label, '合格');
-  assert.equal(M.scoreResult(rule, ['力量', '速度', '技巧']).label, '优秀');
+  assert.equal(M.scoreResult(rule, ['力量', '速度']).label, '优秀');
   assert.equal(M.scoreResult(rule, ['HP', '魔力', '防守', '魔防', '幸运', '魅力']).label, '欠佳');
   assert.equal(M.evaluate(rule, ['力量'], ['力量']), true);
   assert.equal(M.scoreResult(rule, ['力量', '力量']).value, 3);
+  const custom = { type: 'score', weights: { 力量: 1.5, 速度: 0.9, 技巧: 0.6 }, satisfiedPercent: 50, excellentPercent: 80 };
+  assert.equal(M.scoreResult(custom, ['力量']).label, '合格');
+  assert.equal(M.scoreResult(custom, ['力量', '速度']).label, '优秀');
   rule.weights.力量 = 0.5;
   assert.equal(M.scoreResult(rule, ['力量'], ['力量']).value, 1);
   assert.equal(M.scoreResult(rule, ['速度'], ['力量']).value, 3);
@@ -28,9 +32,10 @@ test('weighted score boundaries, zero weights, fractional weights and +2', () =>
 
 test('invalid score imports fail and legacy rules retain their behavior', () => {
   const score = plain(M.scorePreset());
-  for (const invalid of [{ ...score, satisfied: 0 }, { ...score, excellent: score.satisfied }, { ...score, weights: { 力量: -1 } }, { ...score, weights: { 力量: Infinity } }, { ...score, weights: { 力量: 0 } }, { ...score, weights: { 未知: 1 } }, { ...score, excellent: 2000 }]) {
+  for (const invalid of [{ ...score, satisfiedPercent: 0 }, { ...score, excellentPercent: score.satisfiedPercent }, { ...score, excellentPercent: 101 }, { ...score, satisfiedPercent: NaN }, { ...score, weights: { 力量: -1 } }, { ...score, weights: { 力量: Infinity } }, { ...score, weights: { 力量: 0 } }, { ...score, weights: { 未知: 1 } }]) {
     assert.throws(() => M.validRule(invalid));
   }
+  assert.equal(M.validRule({ type: 'score', weights: score.weights, satisfied: 10, excellent: 16 }), true);
   assert.throws(() => M.validRule({ type: 'all', children: [score] }));
   assert.equal(M.evaluate(null, ['力量', '速度', '技巧']), false);
   assert.equal(M.evaluate(null, ['力量', '速度', '技巧', 'HP']), true);
@@ -46,13 +51,14 @@ test('future rules preserve history, historical regrading preserves manual choic
     draft.stats = stats; A.applyDraftRating(state, draft); A.saveRecord(state, draft);
   }
   item.records[1].ratingSource = 'manual'; item.records[1].happy = false;
-  A.setExpectations([item], {type:'score',weights:{力量:3,速度:3,技巧:2},satisfied:5,excellent:8}, false, false);
+  const rule = {type:'score',weights:{力量:3,速度:3,技巧:2},satisfiedPercent:40,excellentPercent:75};
+  A.setExpectations([item], rule, false, false);
   assert.equal(M.ruleAt(item, 1), null);
   assert.equal(M.ruleAt(item, 3).type, 'score');
-  A.setExpectations([item], {type:'score',weights:{力量:3,速度:3,技巧:2},satisfied:5,excellent:8}, true, false);
+  A.setExpectations([item], rule, true, false);
   assert.equal(item.records[0].happy, false);
   assert.equal(item.records[1].happy, false);
-  A.setExpectations([item], {type:'score',weights:{力量:3,速度:3,技巧:2},satisfied:5,excellent:8}, true, true);
+  A.setExpectations([item], rule, true, true);
   assert.equal(item.records[1].happy, true);
   const roundtrip = M.migrate(JSON.parse(JSON.stringify(state)), characterIds);
   assert.deepEqual(plain(roundtrip.roster), plain(state.roster));
@@ -75,12 +81,15 @@ test('each attempt preserves its class and mount through civilian/main/secondary
 });
 
 
-test('user presets use the requested weights and floor half / ceil three-quarter thresholds', () => {
-  const expected = { physical: [21,10,16], magic: [21,10,16], mixed: [25,12,19], dual: [22,11,17], dualMagic: [22,11,17], shield: [20,10,15] };
+test('user presets use the requested weights and default 40% / 75% thresholds', () => {
+  const expected = { physical: [21,8.4,15.75], magic: [21,8.4,15.75], mixed: [25,10,18.75], dual: [22,8.8,16.5], dualMagic: [22,8.8,16.5], shield: [20,8,15] };
   for (const [name, values] of Object.entries(expected)) {
     const rule = M.scorePreset(name);
     M.validRule(rule);
-    assert.deepEqual([Object.values(rule.weights).reduce((a,b)=>a+b,0),rule.satisfied,rule.excellent], values);
+    assert.equal(rule.satisfiedPercent, 40);
+    assert.equal(rule.excellentPercent, 75);
+    const ref = M.scoreReference(rule.weights, rule.satisfiedPercent, rule.excellentPercent);
+    assert.deepEqual([ref.maximum,ref.satisfied,ref.excellent], values);
     assert.equal(rule.weights.魅力,0);
   }
   assert.equal(M.scorePreset('physical').weights.魔力,0);
@@ -92,25 +101,31 @@ test('user presets use the requested weights and floor half / ceil three-quarter
 });
 
 
-test('previous preset cutoffs migrate without losing records or changing manual thresholds', () => {
+test('legacy score thresholds migrate to default 40% / 75% while preserving custom percentage cutoffs', () => {
   const state = fresh(), item = state.roster[0];
-  const rule = plain(M.scorePreset('physical')); rule.satisfied = 11;
+  const rule = { type: 'score', weights: plain(M.scorePreset('physical')).weights, satisfied: 10, excellent: 16 };
   item.expectations = [{from:1,rule}];
   for (const manual of [false,true]) {
     const draft = A.newRecordDraft(state,item.id);
-    draft.stats = ['速度','技巧']; A.applyDraftRating(state,draft);
+    draft.stats = ['力量','速度']; A.applyDraftRating(state,draft);
     A.saveRecord(state,draft);
+    item.records.at(-1).happy = false;
     if (manual) item.records.at(-1).ratingSource = 'manual';
   }
   const before = JSON.stringify(state);
   const migrated = M.migrate(state,characterIds);
   assert.equal(JSON.stringify(state),before);
-  assert.equal(migrated.roster[0].expectations[0].rule.satisfied,10);
+  assert.equal('satisfied' in migrated.roster[0].expectations[0].rule,false);
+  assert.equal('excellent' in migrated.roster[0].expectations[0].rule,false);
+  assert.equal(migrated.roster[0].expectations[0].rule.satisfiedPercent,40);
+  assert.equal(migrated.roster[0].expectations[0].rule.excellentPercent,75);
   assert.equal(migrated.roster[0].records.length,2);
   assert.equal(migrated.roster[0].records[0].happy,true);
   assert.equal(migrated.roster[0].records[1].happy,false);
-  item.expectations[0].rule.satisfied = 7;
-  assert.equal(M.migrate(state,characterIds).roster[0].expectations[0].rule.satisfied,7);
+  migrated.roster[0].expectations[0].rule.satisfiedPercent = 50;
+  migrated.roster[0].expectations[0].rule.excellentPercent = 80;
+  const kept = M.migrate(migrated,characterIds).roster[0].expectations[0].rule;
+  assert.equal(kept.satisfiedPercent,50);assert.equal(kept.excellentPercent,80);
 });
 
 test('satisfied upgrades are the first click; poor upgrades skip first; all states stay reachable', () => {
@@ -152,19 +167,18 @@ test('class sorting follows weapon families, groups identical jobs, and is stabl
   assert.equal(A.sortByClass({part3:true},[items[1],promoted])[0],promoted);
 });
 
-test('score references use screenshot weights and do not replace manually chosen thresholds', () => {
+test('score references compute default 40% / 75% and custom percentage cutoffs from weights', () => {
   const weights = {HP:1,力量:1,魔力:3,速度:0,技巧:4,防守:10,魔防:7,幸运:3,魅力:0};
-  assert.deepEqual(plain(M.scoreReference(weights)), {maximum:29,satisfied:14,excellent:22});
-  assert.deepEqual(plain(M.scoreReference({力量:0.5,速度:2})), {maximum:2.5,satisfied:1,excellent:2});
+  assert.deepEqual(plain(M.scoreReference(weights)), {maximum:29,satisfied:11.6,excellent:21.75,satisfiedPercent:40,excellentPercent:75});
+  assert.deepEqual(plain(M.scoreReference({力量:0.5,速度:2},50,80)), {maximum:2.5,satisfied:1.25,excellent:2,satisfiedPercent:50,excellentPercent:80});
+  assert.deepEqual(plain(M.scoreReference({力量:3},50,80)), {maximum:3,satisfied:1.5,excellent:2.4,satisfiedPercent:50,excellentPercent:80});
   assert.equal(M.scoreReference({HP:NaN}), null);
-  const rule = {type:'score',weights,satisfied:11,excellent:17};
-  M.scoreReference(rule.weights);
-  assert.equal(rule.satisfied,11);assert.equal(rule.excellent,17);
+  assert.equal(M.scoreReference({HP:0}), null);
 });
 
 test('restart only one character at the chosen level while keeping qualification, ride and current expectation', () => {
   const data = fresh(), item=data.roster[0], rule=plain(M.scorePreset('physical'));
-  rule.satisfied=9;rule.excellent=18;
+  rule.weights.速度=6;
   item.records=[{id:'old',seq:3,profession:'烈骏神将',stats:['速度'],status:'normal',part3:true}];
   item.expectations=[{from:1,rule:plain(M.scorePreset('magic'))},{from:3,rule}];
   item.unlockedClasses=['烈骏神将','贤士'];item.pendingProfession='贤士';
@@ -229,10 +243,12 @@ test('weighted score percentages round against the sum of weights without changi
   assert.equal(M.scoreResult(rule,[]).percentage,0);
   assert.equal(M.scoreResult(rule,['速度'],['速度']).percentage,48);
   assert.equal(M.scoreResult(rule,M.stats,M.stats).percentage,200);
-  const custom={type:'score',weights:{力量:0.5,速度:1,魅力:0},satisfied:0.5,excellent:1};
+  const custom={type:'score',weights:{力量:0.5,速度:1,魅力:0}};
   assert.equal(M.scoreResult(custom,['力量']).percentage,33);
+  assert.equal(M.scoreResult(custom,['力量']).grade,'poor');
   assert.equal(M.scoreResult(custom,['速度']).percentage,67);
-  assert.equal(M.scoreResult(custom,['速度']).grade,'excellent');
+  assert.equal(M.scoreResult(custom,['速度']).grade,'satisfied');
+  assert.equal(M.scoreResult(custom,['力量','速度']).grade,'excellent');
 });
 
 test('known historical random seeds round-trip; invalid seed metadata is rejected', () => {
@@ -276,4 +292,33 @@ test('current-level correction shifts only the initial level, preserving progres
 test('an unknown initial level can be calibrated without clearing the existing seed',()=>{
   const item=fresh().roster[0];item.initialLevel=null;item.seed={value:123,rows:{0:{status:'upgraded'},1:{status:'skipped'}}};
   A.setCurrentLevel(item,60);assert.equal(item.initialLevel,59);assert.equal(M.currentLevel(item),60);assert.equal(item.seed.value,123);
+});
+
+test('only the first pending card can be marked upgraded or skipped; already processed cards remain toggleable',()=>{
+  const item=fresh().roster[0];
+  item.records=[{id:'r0',seq:1,status:'upgraded',deleted:false},{id:'r1',seq:2,status:'normal',deleted:false},{id:'r2',seq:3,status:'normal',deleted:false}];
+  item.seed={value:123,rows:{0:{},1:{status:'skipped'}}};
+  assert.equal(A.canProcessAttempt(item,false,item.records[0]),true);
+  assert.equal(A.canProcessAttempt(item,false,item.records[1]),true);
+  assert.equal(A.canProcessAttempt(item,false,item.records[2]),false);
+  assert.equal(A.canProcessAttempt(item,true,0),false);
+  assert.equal(A.canProcessAttempt(item,true,1),true);
+  item.records[1].status='skipped';item.records[2].status='upgraded';
+  assert.equal(A.canProcessAttempt(item,true,0),true);
+  assert.equal(A.canProcessAttempt(item,true,2),false);
+  item.seed.rows[0].status='upgraded';
+  assert.equal(A.canProcessAttempt(item,true,2),true);
+  assert.equal(A.canProcessAttempt(item,true,3),false);
+});
+
+test('recent professions keep stable order for saved lists, allow deletion without re-backfilling, and fall back to history when unset',()=>{
+  const data=fresh(), item=data.roster[0];
+  item.initialProfession='战车兵';
+  item.pendingProfession='弓骑士';
+  item.seed={value:123,rows:{0:{profession:'刀剑将领'},1:{profession:'贤士'},2:{profession:'弓骑士'}}};
+  assert.deepEqual(plain(A.recentProfessions(data,item,3)),['弓骑士','贤士','刀剑将领']);
+  assert.deepEqual(plain(A.recentProfessions(data,item,3,['烈骏神将','弓骑士','圣天翼兵','先知'])),['烈骏神将','弓骑士','先知']);
+  assert.deepEqual(plain(A.recentProfessions(data,item,3,['弓骑士'])),['弓骑士']);
+  assert.deepEqual(plain(A.reorderRecentProfessions(['弓骑士','贤士','刀剑将领'],'刀剑将领','弓骑士')),['刀剑将领','弓骑士','贤士']);
+  assert.deepEqual(plain(A.reorderRecentProfessions(['弓骑士','贤士','刀剑将领'],'弓骑士','刀剑将领')),['贤士','刀剑将领','弓骑士']);
 });

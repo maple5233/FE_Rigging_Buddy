@@ -539,7 +539,7 @@ function openSetupLevelDialog() {
 function setupExpectationRule(id) { return state.draftExpectations?.[id] || null; }
 function setupRuleText(rule) {
   if(!rule)return '属性期望未设置';
-  if(rule.type==='score')return `评分：合格 ≥ ${rule.satisfied}，优秀 ≥ ${rule.excellent}`;
+  if(rule.type==='score')return `评分：合格 ≥ ${rule.satisfiedPercent ?? 40}%，优秀 ≥ ${rule.excellentPercent ?? 75}%`;
   if(rule.type==='stat')return `${rule.stat}提升`;
   if(rule.type==='total')return `总点数 ${{gt:'>',gte:'≥',lt:'<',lte:'≤'}[rule.op]} ${rule.value}`;
   if(rule.type==='not')return `不满足（${setupRuleText(rule.child)}）`;
@@ -636,9 +636,9 @@ function renderLevels() {
   app.querySelectorAll('[data-setup-expectation]').forEach(button=>setupSummaryObserver?.observe(button));
   document.fonts?.ready.then(()=>{if(page==='levels')refreshSetupExpectationSummaries();});
 }
-function recordStats(stats) {
+function recordStats(stats, plus2 = []) {
   const groups = [STATS.slice(0, 5), STATS.slice(5)].map(group => group.filter(stat => stats.includes(stat))).filter(group => group.length);
-  return groups.length ? groups.map(group => `<span class="stat-line">${group.map(stat => `<span class="stat-name${stat === 'HP' ? ' stat-name-hp' : ''}">${stat}</span>`).join('<span class="stat-separator" aria-hidden="true"></span>')}</span>`).join('') : '<span class="stat-line">本次没有属性提升</span>';
+  return groups.length ? groups.map(group => `<span class="stat-line">${group.map(stat => `<span class="stat-name${stat === 'HP' ? ' stat-name-hp' : ''}">${stat}${plus2.includes(stat) ? '<sup>+2</sup>' : ''}</span>`).join('<span class="stat-separator" aria-hidden="true"></span>')}</span>`).join('') : '<span class="stat-line">本次没有属性提升</span>';
 }
 function pencilIcon(className) {
   return `<svg class="${className}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10.5 2.5 3 3M2.5 13.5l3.5-.8 7.5-7.5a2.1 2.1 0 0 0-3-3L3 9.7z"/></svg>`;
@@ -951,6 +951,12 @@ app.addEventListener('click', async e => {
   if (better) { e.preventDefault(); e.stopPropagation(); openBetterChoices(better); return; }
   const rating = e.target.closest('[data-card-rating]');
   if (rating) { e.preventDefault(); e.stopPropagation(); toggleCardRating(rating); return; }
+  const removeQuick = e.target.closest('[data-remove-quick-profession]');
+  if (removeQuick) { e.preventDefault(); e.stopPropagation(); removeQuickProfession(removeQuick.dataset.removeQuickProfession, removeQuick.dataset.professionName); return; }
+  const quickRide = e.target.closest('[data-quick-ride]');
+  if (quickRide) { e.preventDefault(); e.stopPropagation(); void openQuickRidePicker(quickRide.dataset.quickRide, quickRide.dataset.professionName); return; }
+  const quickProfession = e.target.closest('[data-quick-profession]');
+  if (quickProfession) { e.preventDefault(); e.stopPropagation(); void applyQuickProfession(quickProfession.dataset.quickProfession, quickProfession.dataset.professionName); return; }
   const profession = e.target.closest('[data-profession]');
   if (profession) { e.preventDefault(); e.stopPropagation(); openProfessionPicker(profession); return; }
   const mount = e.target.closest('[data-ride],[data-setup-ride]');
@@ -962,9 +968,16 @@ app.addEventListener('click', async e => {
     const id=b.dataset.toggleProcessed;
     if(shownProcessedJournals.has(id)) {shownProcessedJournals.delete(id);clearProcessedCardHolds(state.roster.find(item=>item.id===id));}
     else shownProcessedJournals.add(id);
-    renderSummary();
-    const rail=app.querySelector(`.journal[data-sort-id="${id}"] .records`);
-    if(rail) { stopRail(rail);const status=railState(rail);clearTimeout(status.returnTimer);status.returnUntil=0;status.autoPending=false;rail.scrollLeft=0;rail.scrollTop=0; }
+    const journal=b.closest('.journal'), shown=shownProcessedJournals.has(id);
+    journal.classList.toggle('processed-visible',shown);
+    b.setAttribute('aria-expanded',String(shown));
+    b.textContent=b.textContent.replace(shown?'展开已处理':'收起已处理',shown?'收起已处理':'展开已处理');
+    if(!shown) journal.querySelectorAll('.processed-hold').forEach(chip=>chip.classList.remove('processed-hold'));
+    const rail=journal.querySelector('.records');
+    rail.querySelector('.processed-empty')?.remove();
+    if(!shown && !rail.querySelector('.record-chip:not(.skipped,.upgraded)')) rail.insertAdjacentHTML('beforeend','<p class="processed-empty">暂无待处理加点</p>');
+    refreshRecordRails(journal);
+    if(rail) { stopRail(rail);const status=railState(rail);clearTimeout(status.returnTimer);status.returnUntil=0;status.autoPending=false;rail.scrollLeft=0;rail.scrollTop=0;if(shown)positionProcessedBoundary(rail); }
     return;
   }
   if (b.dataset.expandRecords) {
@@ -1037,8 +1050,13 @@ app.addEventListener('click', async e => {
   if (b.dataset.exam) { openExamRecommend(b.dataset.exam); return; }
   if (b.dataset.toggleEdit) {
     const id = b.dataset.toggleEdit;
-    editingCharacters.has(id) ? editingCharacters.delete(id) : editingCharacters.add(id);
+    const entering = !editingCharacters.has(id);
+    entering ? editingCharacters.add(id) : editingCharacters.delete(id);
     rememberListPosition(); returnToSummary();
+    if (entering) {
+      const rail = app.querySelector(`.journal[data-sort-id="${id}"] .records`);
+      if (rail) positionProcessedBoundary(rail, '.record-chip.upgraded');
+    }
   }
   if (b.dataset.character) {
     const id = b.dataset.character;

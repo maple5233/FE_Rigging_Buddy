@@ -28,7 +28,7 @@ function holdProcessedCard(item, queue, key, status) {
     const focused=document.activeElement?.closest('.record-chip');
     const focusedHere=focused?.closest('.journal')?.dataset.sortId===item.id;
     const before=focusedHere ? focused.getBoundingClientRect() : null;
-    renderSummary();
+    renderSummary(item.id);
     if(focusedHere) {
       if(focused.isConnected && focused.getClientRects().length) {
         const rail=focused.closest('.records'), after=focused.getBoundingClientRect();
@@ -80,6 +80,16 @@ function moveRail(rail, target, duration = 120) {
 function recordRailCards(rail) {
   return [...rail.querySelectorAll('.record-chip')].filter(chip=>chip.getClientRects().length);
 }
+function positionProcessedBoundary(rail, selector = '.record-chip:is(.upgraded,.skipped)') {
+  const chips = [...rail.querySelectorAll('.record-chip')];
+  const boundary = chips.findIndex(chip => !chip.matches('.upgraded,.skipped'));
+  const prefix = boundary === -1 ? chips : chips.slice(0, boundary);
+  const last = prefix.filter(chip => chip.matches(selector)).at(-1);
+  if (!last) return;
+  const box = rail.getBoundingClientRect(), card = last.getBoundingClientRect();
+  rail.scrollTop = Math.max(0, rail.scrollTop + card.top - box.top - rail.clientTop);
+  rail.scrollLeft = Math.max(0, rail.scrollLeft + card.left - box.left - rail.clientLeft);
+}
 function refocusVisibleRecord(id, previous) {
   if(previous.isConnected && previous.getClientRects().length) return;
   const journal=app.querySelector(`.journal[data-sort-id="${id}"]`), rail=journal?.querySelector('.records');
@@ -117,7 +127,7 @@ function finishRecordRail(rail, duration = 120) {
   status.autoPending = false;
   stopRail(rail);
   expandedJournals.delete(rail.closest('.journal').dataset.sortId);
-  renderSummary();
+  renderSummary(rail.closest('.journal').dataset.sortId);
   if (!duration || !motionAllowed()) return;
   // Leaving rail mode resets scrollLeft in layout. Animate from the old visual
   // positions so the return to the grid has the same motion as a normal scroll.
@@ -232,8 +242,7 @@ function extendForecast(rail) {
   if (ahead >= 1) return;
   forecastLengths.set(id, rows.length + FORECAST_BATCH);
   status.extending = true;
-  renderSummary();
-  refreshRecordRails();
+  renderSummary(id);
 }
 // Opening needs only five rows from the anchor; the rest follow once the animation has finished.
 function fillExpandedForecast(rail, topRow) {
@@ -242,8 +251,7 @@ function fillExpandedForecast(rail, topRow) {
   if (!rows.length || missing <= 0) return;
   forecastLengths.set(rail.closest('.journal').dataset.sortId, rows.length + missing);
   status.extending = true;
-  renderSummary();
-  refreshRecordRails();
+  renderSummary(rail.closest('.journal').dataset.sortId);
 }
 function scheduleForecastCheck(rail) {
   const status = railState(rail);
@@ -253,8 +261,10 @@ function scheduleForecastCheck(rail) {
     if (rail.isConnected) extendForecast(rail);
   });
 }
-function refreshRecordRails() {
-  app.querySelectorAll('.journal').forEach(journal => {
+function refreshRecordRails(root = app) {
+  if (!root.querySelectorAll) root = app;
+  const journals = root.matches?.('.journal') ? [root] : root.querySelectorAll('.journal');
+  journals.forEach(journal => {
     const rail = journal.querySelector('.records');
     const status = railState(rail);
     const first = !status.initialized;
@@ -292,7 +302,7 @@ function refreshRecordRails() {
     status.step = step;
     scheduleForecastCheck(rail);
   });
-  fitCardClasses();
+  fitCardClasses(root);
 }
 function bounceRailEdge(rail, direction) {
   stopRail(rail);

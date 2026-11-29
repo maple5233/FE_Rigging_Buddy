@@ -108,6 +108,22 @@
       if (back) leading.push(proxy(back, { label: '选择', icon: ICONS.back, kind: 'm-back', aria: '返回选择人物' }));
     } else if (page === 'summary') {
       leading.push(local('sort', { label: sortMode ? '完成' : '排序', kind: sortMode ? 'strong' : '', aria: sortMode ? '完成排序' : '调整人物顺序', pressed: sortMode }));
+      const multi = !sortMode && !app.classList.contains('multi-select-mode') ? find('.selection-toolbar [data-action="multi-select"]') : null;
+      if (multi) leading.push(proxy(multi, { label: '多选', aria: '多选人物' }));
+      if (!app.classList.contains('multi-select-mode')) {
+        const metrics = find('.summary-top > .metrics');
+        if (metrics) {
+          const strip = document.createElement('div');
+          strip.className = 'm-nav-metrics';
+          strip.setAttribute('aria-hidden', 'true');
+          strip.innerHTML = [...metrics.querySelectorAll(':scope > div')].map(cell => {
+            const value = (cell.querySelector('.roll-real') || cell.querySelector('b'))?.textContent || '';
+            const label = cell.querySelector(':scope > span')?.textContent || '';
+            return `<span><b>${value}</b>${label}</span>`;
+          }).join('');
+          leading.push(strip);
+        }
+      }
       trailing.push(local('settings', { label: '显示设置', icon: ICONS.settings, kind: 'icon', aria: '剧情范围、推荐范围与人物布局', pressed: settingsOpen }));
       const add = find('.summary-actions [data-action="select"]');
       if (add) trailing.push(proxy(add, { icon: ICONS.add, kind: 'icon', aria: '添加人物' }));
@@ -117,7 +133,7 @@
   }
   // Only rebuild when something visible changed, so focus and press states survive page updates.
   function signature(items) {
-    return items.map(button => `${button.className}|${button.textContent}|${button.disabled}|${button.getAttribute('aria-pressed')}|${button.getAttribute('aria-label')}`).join(';');
+    return items.map(button => `${button.className}|${button.textContent}|${button.disabled ?? ''}|${button.getAttribute('aria-pressed')}|${button.getAttribute('aria-label')}`).join(';');
   }
   function refreshNav() {
     if (!media.matches) { removeNav(); return; }
@@ -307,7 +323,11 @@
         const saved=reloaded?.columns?.[item.id];
         rail.scrollTop=!expanded && marks ? 0 : Number.isFinite(saved) ? saved : columnScroll.get(item.id)||0;
         if(!waiting && reloaded?.columns) delete reloaded.columns[item.id];
-      } else if(previous.expanded!==expanded || (!expanded && !held && (changed || previous.held!==held))) rail.scrollTop=0;
+      } else if(previous.expanded!==expanded) {
+        if(journal.classList.contains('processed-visible')) positionProcessedBoundary(rail);
+        else if(journal.classList.contains('records-editing')) positionProcessedBoundary(rail,'.record-chip.upgraded');
+        else rail.scrollTop=0;
+      } else if(!expanded && !held && (changed || previous.held!==held)) rail.scrollTop=0;
       railInfo.set(rail,{waiting,marks,expanded,held});
     });
     if(knownBoard!==host) {knownBoard=host;if(boardScroll)host.scrollLeft=boardScroll;}

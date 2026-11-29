@@ -106,13 +106,17 @@ function openQueueRow(b) {
   const item = state.roster.find(r => r.id === id), c = char(id);
   if (!window.RiggingSeed.ready()) return true;
   if (!editingCharacters.has(id)) {
+    if (!window.RiggingActions.canProcessAttempt(item, true, index)) {
+      notify('请先处理第一条待处理加点');
+      return true;
+    }
     const status = railState(b.closest('.records'));
     status.autoUntil = performance.now() + 1000;
     status.autoPending = true;
     status.signature = '';
     window.RiggingSeed.cycleRowStatus(state, item, c, index);
     holdProcessedCard(item,true,index,item.seed.rows?.[index]?.status || 'normal');
-    returnToSummary();
+    returnToSummary(id);
     refocusVisibleRecord(id,b);
     return true;
   }
@@ -192,7 +196,7 @@ async function rewindCharacterProgress(control) {
     clearProcessedCardHolds(item);
     if(heldRecordDraft?.draft?.id===id)clearRecordDraft();
     seedMessages.delete(id);dismissedSeedMessages.delete(id);
-    renderSummary();saveLocalState();
+    renderSummary(id);saveLocalState();
     notify(`${char(id).name}已回档，当前 LV ${M.currentLevel(item)}；后续处理标记已撤销`);
   } finally { rewindingCharacters.delete(id);control.removeAttribute('aria-disabled'); }
 }

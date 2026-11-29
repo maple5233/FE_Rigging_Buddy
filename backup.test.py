@@ -95,6 +95,21 @@ class BackupTests(unittest.TestCase):
             with self.assertRaises(HTTPError):
                 urlopen(Request(self.url + '/.git/config', method=method))
 
+    def test_config_supports_env_and_cli_flags(self):
+        host, port, backups = server_module.parse_config([], {})
+        self.assertEqual((host, port, backups), ('127.0.0.1', 8765, server_module.ROOT / '.local-backups'))
+        env = {
+            'RIGGING_BUDDY_HOST': '0.0.0.0',
+            'RIGGING_BUDDY_PORT': '9001',
+            'RIGGING_BUDDY_BACKUP_DIR': str(Path(self.directory.name) / 'env-backups'),
+        }
+        host, port, backups = server_module.parse_config([], env)
+        self.assertEqual((host, port, backups), ('0.0.0.0', 9001, Path(self.directory.name) / 'env-backups'))
+        host, port, backups = server_module.parse_config(['8888'], env)
+        self.assertEqual((host, port), ('0.0.0.0', 8888))
+        host, port, backups = server_module.parse_config(['--host', '127.0.0.1', '--port', '9002', '--backup-dir', 'custom-backups'], env)
+        self.assertEqual((host, port, backups), ('127.0.0.1', 9002, (server_module.ROOT / 'custom-backups').resolve()))
+
 
 if __name__ == '__main__':
     unittest.main()

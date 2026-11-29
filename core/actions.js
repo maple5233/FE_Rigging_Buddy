@@ -45,6 +45,49 @@ window.RiggingActions = (() => {
     return classAvailable(state, item.initialProfession) ? item.initialProfession || null : null;
   }
 
+  function recentProfessions(state, item, limit = 3, saved = null) {
+    if (!item) return [];
+    const out = [];
+    const push = name => {
+      if (!name || out.includes(name) || !catalog.names.includes(name) || !classAllowed(state, item.id, name)) return;
+      out.push(name);
+    };
+    const current = currentProfession(state, item);
+    if (Array.isArray(saved)) {
+      for (const name of saved) push(name);
+      if (current && !out.includes(current) && classAllowed(state, item.id, current)) {
+        if (out.length < limit) out.push(current);
+        else out[limit - 1] = current;
+      }
+      return out.slice(0, limit);
+    }
+    push(current);
+    if (out.length < limit && item.seed?.rows) {
+      const entries = Object.entries(item.seed.rows)
+        .filter(([, row]) => row?.profession)
+        .sort((a, b) => Number(b[0]) - Number(a[0]));
+      for (const [, row] of entries) { push(row.profession); if (out.length >= limit) break; }
+    }
+    if (out.length < limit) {
+      const live = model.live(item);
+      for (let i = live.length - 1; i >= 0 && out.length < limit; i--) push(live[i].profession);
+    }
+    if (out.length < limit) push(item.initialProfession);
+    if (out.length < limit && item.unlockedClasses?.length) {
+      for (let i = item.unlockedClasses.length - 1; i >= 0 && out.length < limit; i--) push(item.unlockedClasses[i]);
+    }
+    return out.slice(0, limit);
+  }
+
+  function reorderRecentProfessions(list, fromName, toName) {
+    const items = [...(list || [])];
+    const from = items.indexOf(fromName), to = items.indexOf(toName);
+    if (from < 0 || to < 0 || from === to) return items;
+    const [moved] = items.splice(from, 1);
+    items.splice(to, 0, moved);
+    return items;
+  }
+
   /* The class a saved record shows. With the switch on 第1-2部, a Part 3 class shows the class before it,
      which is what a 第1-2部 level-up would have inherited; the record keeps its own class. */
   function shownClass(state, item, record) {
@@ -199,6 +242,24 @@ window.RiggingActions = (() => {
     return order[(order.indexOf(record.status || 'normal') + 1) % order.length];
   }
 
+  function canProcessAttempt(item, queued, target) {
+    const processed = status => status === 'upgraded' || status === 'skipped';
+    const live = model.live(item);
+    if (!queued) {
+      if (!target) return false;
+      if (processed(target.status)) return true;
+      const pos = live.indexOf(target);
+      return pos >= 0 && live.slice(0, pos).every(r => processed(r.status));
+    }
+    if (!Number.isInteger(target) || target < 0) return false;
+    if (processed(item.seed?.rows?.[target]?.status)) return true;
+    if (!live.every(r => processed(r.status))) return false;
+    for (let i = 0; i < target; i++) {
+      if (!processed(item.seed?.rows?.[i]?.status)) return false;
+    }
+    return true;
+  }
+
   function cycleRecordStatus(record, item) {
     const next = nextRecordStatus(record);
     if (record.status === 'skipped' && item) revertSkipUnlock(item, record);
@@ -346,7 +407,7 @@ window.RiggingActions = (() => {
     if (Object.keys(range).length) item.examRange = range; else delete item.examRange;
   }
 
-  return { classAvailable, classAllowed, classUnlocked, setClassUnlocked, revertSkipUnlock, setExamRange, currentProfession, shownClass, rideKind, rideOptions, usableRide, storedRide, rememberedRide, rememberRides, applyRecordClass, clearForecastClassOverrides,
-    draftRule, newRecordDraft, applyDraftRating, saveRecord, nextRecordStatus, cycleRecordStatus,
+  return { classAvailable, classAllowed, classUnlocked, setClassUnlocked, revertSkipUnlock, setExamRange, currentProfession, recentProfessions, reorderRecentProfessions, shownClass, rideKind, rideOptions, usableRide, storedRide, rememberedRide, rememberRides, applyRecordClass, clearForecastClassOverrides,
+    draftRule, newRecordDraft, applyDraftRating, saveRecord, nextRecordStatus, canProcessAttempt, cycleRecordStatus,
     softDelete, undoDelete, planMove, setCurrentProfession, setCurrentLevel, rewindProgress, restartCharacter, sortByClass, setExpectations };
 })();

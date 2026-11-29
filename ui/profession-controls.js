@@ -13,6 +13,168 @@ function professionMarkup(value, editable, id = '', index = '', queue = false, b
 
 function classAvailable(name) { return window.RiggingActions.classAvailable(state, name); }
 function currentProfession(item) { return window.RiggingActions.currentProfession(state, item); }
+const RECENT_PROFESSIONS_KEY = 'rigging-buddy:recent-professions:v1';
+function loadRecentProfessionMap() {
+  try {
+    const raw = localStorage.getItem(RECENT_PROFESSIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
+}
+function saveRecentProfessions(id, list) {
+  try {
+    const map = loadRecentProfessionMap();
+    map[id] = list.slice(0, 3);
+    localStorage.setItem(RECENT_PROFESSIONS_KEY, JSON.stringify(map));
+  } catch { /* Optional storage. */ }
+}
+function recentProfessionsFor(item) {
+  if (!item) return [];
+  const map = loadRecentProfessionMap();
+  const saved = Object.hasOwn(map, item.id) && Array.isArray(map[item.id]) ? map[item.id] : null;
+  return window.RiggingActions.recentProfessions(state, item, 3, saved);
+}
+function rememberRecentProfession(id, profession) {
+  if (!id || !profession || !window.PROFESSIONS.names.includes(profession)) return;
+  const item = state.roster.find(entry => entry.id === id);
+  const current = item ? recentProfessionsFor(item) : (Array.isArray(loadRecentProfessionMap()[id]) ? loadRecentProfessionMap()[id] : []);
+  if (current.includes(profession)) {
+    saveRecentProfessions(id, current);
+    return;
+  }
+  const next = current.length < 3 ? [...current, profession] : [...current.slice(0, 2), profession];
+  saveRecentProfessions(id, next);
+}
+function removeQuickProfession(id, profession) {
+  const item = state.roster.find(entry => entry.id === id);
+  if (!item || currentProfession(item) === profession) return;
+  const next = recentProfessionsFor(item).filter(name => name !== profession);
+  saveRecentProfessions(id, next);
+  renderSummary(id);
+}
+function currentProfessionStrip(item, current) {
+  const recents = recentProfessionsFor(item), part3 = state.part3 === true;
+  const chips = recents.map(name => {
+    const active = name === current;
+    const kind = rideKind(name, item.id, part3);
+    const ride = kind ? rememberedRide(item.id, kind, undefined, part3) : null;
+    const rideBadge = kind
+      ? `<span class="quick-profession-ride" role="button" tabindex="0" data-quick-ride="${item.id}" data-profession-name="${escapeValue(name)}" aria-label="${escapeValue(name)}坐骑与好感，${escapeValue(rideText(ride))}" title="调整${escapeValue(name)}的坐骑与好感（${escapeValue(rideText(ride))}）">${rideIcon(kind, ride)}${ride ? `<img class="ride-level" src="${imageSrc(`assets/rides/heart-${ride.level}.webp`)}" alt="" draggable="false">` : ''}</span>`
+      : '';
+    const removeBadge = active
+      ? ''
+      : `<span class="quick-profession-remove" role="button" tabindex="0" data-remove-quick-profession="${item.id}" data-profession-name="${escapeValue(name)}" aria-label="从快捷职业移除${escapeValue(name)}" title="移除${escapeValue(name)}">×</span>`;
+    const title = active
+      ? (kind ? `${name}（当前）· ${rideText(ride)}，点击调整坐骑与好感` : `${name}（当前）`)
+      : `切换当前职业为 ${name}${kind ? `（${rideText(ride)}）` : ''}`;
+    return `<button type="button" class="quick-profession ${active ? 'is-current' : ''}" data-quick-profession="${item.id}" data-profession-name="${escapeValue(name)}" aria-pressed="${active}" title="${escapeValue(title)}"><span class="game-text">${escapeValue(name)}</span>${rideBadge}${removeBadge}</button>`;
+  }).join('');
+  return `<span class="current-profession-strip">${chips}<button type="button" class="current-profession-control" data-current-profession data-profession data-default-profession="${item.id}" aria-label="更改${escapeValue(char(item.id).name)}当前职业，${escapeValue(current || '未设置')}" aria-haspopup="dialog" title="选择其他职业或坐骑"><span>${recents.length ? '选择其他' : '选择职业'}</span></button></span>`;
+}
+async function openQuickRidePicker(id, profession) {
+  const item = state.roster.find(entry => entry.id === id);
+  if (!item) return;
+  const actions = window.RiggingActions, seed = window.RiggingSeed, part3 = state.part3 === true;
+  const kind = actions.rideKind(state, profession, id, part3);
+  if (!kind) return;
+  if (item.seed && !seed.ready()) {
+    try { await seed.load(seedVersion()); } catch { notify('成长数据读取失败，请重试'); return; }
+  }
+  if (document.querySelector('.profession-picker[open],.ride-picker[open]')) return;
+  const refocus = () => app.querySelector(`[data-quick-profession="${id}"][data-profession-name="${CSS.escape(profession)}"]`)?.focus({ preventScroll: true });
+  const currentRide = actions.rememberedRide(state, id, kind, undefined, part3);
+  rideDialog(kind, currentRide, selected => {
+    actions.rememberRides(state, id, { [kind]: selected });
+    rememberRecentProfession(id, profession);
+    if (actions.currentProfession(state, item) === profession) {
+      const forecast = item.seed ? seed.queueRows(state, item, char(id)) : [];
+      actions.setCurrentProfession(state, item, profession, selected, forecast);
+    }
+    const rail = app.querySelector(`.journal[data-sort-id="${id}"] .records`);
+    if (rail) railState(rail).extending = true;
+    renderSummary(id);
+  }, refocus, false, id, null, part3);
+}
+let quickProfessionDrag = null, suppressQuickProfessionClickUntil = 0;
+function clearQuickProfessionDrag() {
+  if (!quickProfessionDrag) return;
+  quickProfessionDrag.chip.classList.remove('is-dragging');
+  quickProfessionDrag.strip.classList.remove('is-reordering');
+  quickProfessionDrag.target?.classList.remove('is-drop-target');
+  quickProfessionDrag = null;
+}
+document.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || e.target.closest('[data-quick-ride],[data-remove-quick-profession]')) return;
+  const chip = e.target.closest('.quick-profession[data-quick-profession]');
+  if (!chip) return;
+  const strip = chip.closest('.current-profession-strip');
+  if (!strip || strip.querySelectorAll('.quick-profession').length < 2) return;
+  quickProfessionDrag = {
+    id: chip.dataset.quickProfession,
+    name: chip.dataset.professionName,
+    chip, strip, pointerId: e.pointerId,
+    startX: e.clientX, startY: e.clientY,
+    active: false, target: null
+  };
+});
+document.addEventListener('pointermove', e => {
+  if (!quickProfessionDrag || e.pointerId !== quickProfessionDrag.pointerId) return;
+  const drag = quickProfessionDrag;
+  if (!drag.active) {
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 5) return;
+    drag.active = true;
+    drag.chip.classList.add('is-dragging');
+    drag.strip.classList.add('is-reordering');
+    try { drag.chip.setPointerCapture(drag.pointerId); } catch { /* Optional capture. */ }
+  }
+  const hit = [...drag.strip.querySelectorAll('.quick-profession')].find(node => {
+    const r = node.getBoundingClientRect();
+    return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+  }) || null;
+  const nextTarget = hit && hit !== drag.chip ? hit : null;
+  if (drag.target !== nextTarget) {
+    drag.target?.classList.remove('is-drop-target');
+    drag.target = nextTarget;
+    drag.target?.classList.add('is-drop-target');
+  }
+});
+function finishQuickProfessionDrag(e, commit) {
+  if (!quickProfessionDrag || e.pointerId !== quickProfessionDrag.pointerId) return;
+  const drag = quickProfessionDrag;
+  clearQuickProfessionDrag();
+  if (!drag.active) return;
+  suppressQuickProfessionClickUntil = performance.now() + 250;
+  if (!commit || !drag.target) return;
+  const item = state.roster.find(entry => entry.id === drag.id);
+  if (!item) return;
+  const next = window.RiggingActions.reorderRecentProfessions(recentProfessionsFor(item), drag.name, drag.target.dataset.professionName);
+  saveRecentProfessions(drag.id, next);
+  renderSummary(drag.id);
+}
+document.addEventListener('pointerup', e => finishQuickProfessionDrag(e, true));
+document.addEventListener('pointercancel', e => finishQuickProfessionDrag(e, false));
+async function applyQuickProfession(id, profession) {
+  if (performance.now() < suppressQuickProfessionClickUntil) return;
+  const item = state.roster.find(entry => entry.id === id);
+  if (!item) return;
+  const actions = window.RiggingActions, seed = window.RiggingSeed, part3 = state.part3 === true;
+  if (actions.currentProfession(state, item) === profession) {
+    if (actions.rideKind(state, profession, id, part3)) void openQuickRidePicker(id, profession);
+    return;
+  }
+  if (item.seed && !seed.ready()) {
+    try { await seed.load(seedVersion()); } catch { notify('成长数据读取失败，请重试'); return; }
+  }
+  const kind = actions.rideKind(state, profession, id, part3);
+  const ride = kind ? actions.rememberedRide(state, id, kind, undefined, part3) : null;
+  const forecast = item.seed ? seed.queueRows(state, item, char(id)) : [];
+  if (actions.setCurrentProfession(state, item, profession, ride, forecast)) {
+    rememberRecentProfession(id, profession);
+    const rail = app.querySelector(`.journal[data-sort-id="${id}"] .records`);
+    if (rail) railState(rail).extending = true;
+    renderSummary(id);
+  } else notify('当前条件已变化，请重新选择职业');
+}
 // With the switch off, unsaved Part 3 choices fall back; saved history stays.
 
 function restoreStoryClasses() {
@@ -158,7 +320,9 @@ function professionDialog(selected, mixed, clearable, onChoice, onClose, ids = [
   const available = name => ids.length ? ids.every(id => window.RiggingActions.classAllowed(state, id, name, part3)) : (!data.dlc.has(name) || state.dlc === true) && (part3 || !data.part3Only.has(name));
   const option = name => `<button class="profession-option" data-class="${name}" aria-pressed="${!mixed && selected === name}"><span class="profession-icon"><img src="${imageSrc(`assets/classes/${data.icons[name]}.webp`)}" alt="" loading="lazy"></span><span class="profession-name">${name}</span></button>`;
   const group = (title, cells, base = false) => `<section class="profession-tier ${base ? 'profession-base' : ''}"><h3>${title}</h3>${cells.map(names => `<div class="profession-options">${names.filter(available).map(option).join('')}</div>`).join('')}</section>`;
-  dialog.innerHTML = `<div class="profession-titlebar"><h2 id="profession-title">更改兵种</h2></div><div class="profession-scroll"><div class="profession-table">${group('基础职业', [data.base], true)}${data.rows.map((row, t) => row.flat().some(available) ? group(data.tiers[t], row) : '').join('')}</div></div><div class="profession-footer">${clearable ? '<button data-class="">清除兵种</button>' : ''}<button data-dismiss>关闭</button></div>`;
+  const recentItem = ids.length === 1 ? state.roster.find(entry => entry.id === ids[0]) : null;
+  const recent = recentItem ? recentProfessionsFor(recentItem).filter(available) : [];
+  dialog.innerHTML = `<div class="profession-titlebar"><h2 id="profession-title">更改兵种</h2></div><div class="profession-scroll"><div class="profession-table">${recent.length ? group('近期职业', [recent], true) : ''}${group('基础职业', [data.base], true)}${data.rows.map((row, t) => row.flat().some(available) ? group(data.tiers[t], row) : '').join('')}</div></div><div class="profession-footer">${clearable ? '<button data-class="">清除兵种</button>' : ''}<button data-dismiss>关闭</button></div>`;
   dialog.addEventListener('click', e => {
     const choice = e.target.closest('[data-class]');
     if (choice) {
@@ -190,9 +354,10 @@ async function openCurrentProfessionPicker(anchor) {
     if(state.roster.find(entry=>entry.id===id)!==item) {refocus();return;}
     const forecast=item.seed ? seed.queueRows(state,item,char(id)) : [];
     if(actions.setCurrentProfession(state,item,profession,ride,forecast)) {
+      rememberRecentProfession(id,profession);
       const rail=app.querySelector(`.journal[data-sort-id="${id}"] .records`);
       if(rail) railState(rail).extending=true;
-      renderSummary();refreshRecordRails();
+      renderSummary(id);
     } else notify('当前条件已变化，请重新选择职业');
     refocus();
   };
@@ -243,6 +408,7 @@ function openProfessionPicker(anchor) {
       const nextRide = nextKind === rideKind(record.profession, record.id, part3) ? record.ride || null : rememberedRide(record.id, nextKind, record.rides, part3);
       record.profession = value;
       record.ride = nextRide;
+      rememberRecentProfession(record.id, value);
       updateRecordControls();
     }
   }, () => {

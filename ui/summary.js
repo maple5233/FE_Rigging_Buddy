@@ -2,9 +2,13 @@ function recordStatusActionLabel(record) {
   const next = window.RiggingActions.nextRecordStatus(record);
   return next === 'upgraded' ? '标记已升级' : next === 'skipped' ? '标记已跳过' : '恢复原样';
 }
-function rewindMarkup(id,index,queued,level,status,editing) {
-  if (!editing || !['upgraded','skipped'].includes(status)) return '';
+function rewindMarkup(id,index,queued,level,status) {
+  if (!['upgraded','skipped'].includes(status)) return '';
   return `<span class="record-rewind" role="button" tabindex="0" data-rewind="${id}" data-rewind-index="${index}" data-rewind-queue="${queued}" aria-label="回档到 ${level} 这条之前" title="撤销这条及之后的升级、跳过标记，保留加点和种子">↶ 回档到此前</span>`;
+}
+function processedOverlayMarkup(record) {
+  if (!['upgraded','skipped'].includes(record.status)) return '';
+  return `<span class="record-overlay ${record.status === 'skipped' ? 'skip-overlay' : 'upgrade-overlay'}"><span class="processed-status">${record.status === 'skipped' ? '已跳过' : '已升级'}</span><small class="processed-stats">${recordStats(record.stats, record.plus2)}</small></span>`;
 }
 /* Shared summary renderer. Rail gestures remain installed once by app.js. */
 // A saved record's class as the switch shows it (core/actions.js shownClass).
@@ -127,8 +131,7 @@ function toggleCardRating(anchor) {
   }
   const rail = anchor.closest('.records');
   if (rail) railState(rail).extending = true;
-  renderSummary();
-  refreshRecordRails();
+  renderSummary(item.id);
   app.querySelector(`[data-card-rating="${item.id}"][${queued ? 'data-queue-index' : 'data-record-index'}="${index}"]`)?.focus({ preventScroll: true });
 }
 document.addEventListener('keydown', e => {
@@ -145,7 +148,8 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); e.stopImmediatePropagation(); toggleCardRating(e.target);
   }
 }, true);
-function renderSummary() {
+function renderSummary(id) {
+  const target = id && app.querySelector(`.journal[data-sort-id="${id}"]`);
   const total = visibleRoster().reduce((n, r) => n + M.live(r).length, 0);
   // The two counters count what the board holds: live records plus the forecast rows loaded as cards (see setMetrics).
   let boardTotal = total;
@@ -154,37 +158,47 @@ function renderSummary() {
   const hasSkipped = visibleRoster().some(item => M.live(item).some(record => record.status === 'skipped'));
   const markup =
     `<div class="summary-top"><div class="metrics"><div><b></b><span>人物</span></div><div><b></b><span>升级记录</span></div><div><b></b><span>满意升级</span></div></div>${UI_MEDIA.mobileShell.matches ? `<div class="m-settings">${part3Switch()}${routeSwitch()}${recommendFilter()}${dlcSwitch()}<div class="m-layout-settings"><span>人物布局</span><div role="group" aria-label="人物布局排数"><button data-board-rows="1" aria-pressed="false">1 排</button><button data-board-rows="2" aria-pressed="false">2 排</button></div></div></div>` : `${part3Switch()}${routeSwitch()}${recommendFilter()}${dlcSwitch()}`}<div class="summary-controls">${selectionToolbar()}<div class="actions summary-actions"><button class="primary" data-action="select"><svg class="add-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg><span>添加人物</span></button><details class="action-menu" name="summary-tools"><summary>备份 <svg class="menu-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary><div class="menu-panel"><button data-action="export">保存备份</button><button data-action="backup-list">备份列表</button><button data-action="download-backup">下载文件</button><button class="import-zone" data-action="import">导入文件</button></div></details><details class="action-menu" name="summary-tools"><summary>更多 <svg class="menu-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></summary><div class="menu-panel"><button data-action="sort-by-class">按兵种系别排序</button><button data-action="undo-delete" ${canUndo ? '' : 'disabled'}>撤回上次删除</button><button class="menu-danger" data-action="clear-skipped" ${hasSkipped ? '' : 'disabled'}>清空已跳过</button><button class="menu-danger" data-action="reset-list" ${total ? '' : 'disabled'}>清空升级记录</button><button class="menu-danger" data-action="reset">清空全部</button></div></details></div></div></div><div class="journals">${visibleRoster().map(item => {
+      if (target && item.id !== id) {
+        const journal = app.querySelector(`.journal[data-sort-id="${item.id}"]`);
+        boardTotal += journal.querySelectorAll('.queue-row').length;
+        boardHappy += journal.querySelectorAll('.queue-row.happy:not(.skipped)').length;
+        return '';
+      }
       const c = char(item.id);
+      const queue = window.RiggingSeed.queueRows(state, item, c, forecastLengths.get(c.id));
+      boardTotal += queue.length;
+      for (const row of queue) if (row.happy && row.status !== 'skipped') boardHappy++;
       const phone = UI_MEDIA.mobileShell.matches;
       const editing = editingCharacters.has(c.id);
       const displayLevels = M.displayLevels(item);
       const historyConditions = new Map((M.seedChain(item, c.part3Only === true) || []).map(entry => [entry.record,entry]));
       const previousRail = app.querySelector(`.journal[data-sort-id="${c.id}"] .records`);
       const compact = compactRecords(item) || (desktopRecords.matches && previousRail && railState(previousRail).retiring);
-      const queue = window.RiggingSeed.queueRows(state, item, c, forecastLengths.get(c.id));
       const currentLevel = M.currentLevel(item);
       const currentProfession = window.RiggingActions.currentProfession(state,item);
       const processed = [...M.live(item), ...queue].filter(row=>row.status==='upgraded'||row.status==='skipped').length;
       if(!processed) shownProcessedJournals.delete(c.id);
       const processedVisible = shownProcessedJournals.has(c.id);
-      boardTotal += queue.length;
-      for (const row of queue) if (row.happy && row.status !== 'skipped') boardHappy++;
       const canSeed = window.RiggingSeed.eligible(item, c);
       const startLabel = !canSeed ? '记录升级' : M.live(item).length ? '继续反推' : '开始反推';
       const mainAction = editing && (item.seed || M.live(item).length) ? `<button class="primary" data-restart-character="${c.id}">重新记录</button>` : item.seed ? (window.RiggingSeed.hasCorrection(item) ? `<button class="primary" data-reseed="${c.id}">重新反推</button>` : `<button class="primary" data-exam="${c.id}">考试推荐</button>`) : `<button class="primary" data-start="${c.id}">${startLabel}</button>`;
       return `<article class="journal panel ${compact ? 'has-record-rail' : ''} ${expandedJournals.has(c.id) ? 'records-expanded' : ''} ${processedVisible ? 'processed-visible' : ''} ${editing ? 'records-editing' : ''}" draggable="false" data-sort-id="${c.id}" tabindex="0" aria-label="${c.name}，拖动排序，或按 Alt 加上下方向键">
-        <div class="journal-head"><span class="sort-avatar" title="${escapeValue(c.name)}" aria-hidden="true">${portrait(c, 'small', '80px')}</span><span class="drag-grip" aria-hidden="true">${dragGrip()}</span><span class="journal-portrait">${(!phone && portrait(c, 'list')) || portrait(c, 'narrow', '(width < 1750px) 178px, 116px')}${seedStatusMarkup(item, c)}</span><div class="journal-info"><h2>${c.name}</h2><p class="initial-level ${editing ? 'can-edit' : ''}" data-initial-level="${c.id}" ${editing ? 'tabindex="0" role="button"' : ''}>初始等级 ${item.initialLevel === null ? '暂无' : `LV ${item.initialLevel}`}${pencilIcon('initial-pencil')}</p><p class="current-state"><button type="button" class="current-level-control" data-current-level data-edit-current-level="${c.id}" aria-label="校正${c.name}当前等级" aria-haspopup="dialog" title="校正当前等级，保留种子与加点记录">当前等级 ${currentLevel === null ? '暂无' : `LV ${currentLevel}`}${pencilIcon('current-profession-pencil')}</button><button type="button" class="current-profession-control" data-current-profession data-profession data-default-profession="${c.id}" aria-label="更改${c.name}当前职业，${escapeValue(currentProfession || '未设置')}" aria-haspopup="dialog" title="修改当前职业并重算后续预测">职业 ${escapeValue(currentProfession || '未设置')}${pencilIcon('current-profession-pencil')}</button></p>${expectationLink(item, editing)}</div></div>
+        <div class="journal-head"><span class="sort-avatar" title="${escapeValue(c.name)}" aria-hidden="true">${portrait(c, 'small', '80px')}</span><span class="drag-grip" aria-hidden="true">${dragGrip()}</span><span class="journal-portrait">${(!phone && portrait(c, 'list')) || portrait(c, 'narrow', '(width < 1750px) 178px, 116px')}${seedStatusMarkup(item, c)}</span><div class="journal-info"><h2>${c.name}</h2><p class="current-state"><button type="button" class="current-level-control" data-current-level data-edit-current-level="${c.id}" aria-label="校正${c.name}当前等级" aria-haspopup="dialog" title="校正当前等级，保留种子与加点记录">当前等级 ${currentLevel === null ? '暂无' : `LV ${currentLevel}`}${pencilIcon('current-profession-pencil')}</button>${currentProfessionStrip(item, currentProfession)}</p>${expectationLink(item, editing)}</div></div>
         <div class="journal-actions">${mainAction}${item.seed ? `<button data-evaluate="${c.id}">评价种子</button>` : ''}<button data-toggle-edit="${c.id}" aria-pressed="${editing}">${editing ? '完成编辑' : '编辑'}</button>${compact ? `<button class="expand-records" data-expand-records="${c.id}" aria-expanded="${expandedJournals.has(c.id)}">${expandedJournals.has(c.id) ? '收起' : '展开'}</button>` : ''}${processed && !editing ? `<button class="processed-toggle" data-toggle-processed="${c.id}" aria-expanded="${processedVisible}">${processedVisible ? '收起已处理' : '展开已处理'}（${processed}）</button>` : ''}</div>
-        <div class="records">${M.live(item).length || queue.length ? item.records.map((r, recordIndex) => r.deleted ? '' : `<button data-edit="${c.id}" data-index="${recordIndex}" data-growth="+${r.stats.length}" aria-label="${c.name} ${levelLabel(item, displayLevels[recordIndex])}，${r.status === 'skipped' ? '已跳过，' : r.status === 'upgraded' ? '已升级，' : ''}${r.ratingPending ? '待评价' : r.happy ? '满意' : '不满意'}，提升 ${r.stats.length} 点：${r.stats.join('、') || '无'}。${editing ? '编辑记录' : recordStatusActionLabel(r)}" class="record-chip ${processedCardHeld(item,false,r.id) ? 'processed-hold' : ''} ${M.scoreResult(M.ruleAt(item, r.seq), r.stats, r.plus2)?.grade === 'excellent' ? 'score-excellent-record' : ''} ${r.ratingPending ? 'rating-pending' : r.happy ? 'happy' : 'angry'} ${r.status === 'skipped' ? 'skipped' : r.status === 'upgraded' ? 'upgraded' : ''} ${editing ? 'editable' : ''} ">${editing ? pencilIcon('edit-pencil') : ''}${phone ? mobileCardHead(levelLabel(item, displayLevels[recordIndex]), shownClass(item, r).profession) : `<div><b>${levelLabel(item, displayLevels[recordIndex])}</b>${summaryClassMarkup(shownClass(item, r).profession, c.id, recordIndex, false)}${cardRatingMarkup(r.ratingPending ? null : r.happy, c.id, recordIndex, false)}</div>`}<strong>+${r.stats.length + (r.plus2?.length || 0)}${scoreBadge(M.ruleAt(item, r.seq), r.stats, r.plus2, window.RiggingSeed.rankContext(state, c, { ...historyConditions.get(r), profession: r.profession, ride: r.ride }))}</strong><p>${recordStats(r.stats)}</p>${phone ? mobileCardSide(shownClass(item, r).profession, shownClass(item, r).ride, r.ratingPending ? null : r.happy, c.id, recordIndex, false, false) : ''}${rewindMarkup(c.id,recordIndex,false,levelLabel(item,displayLevels[recordIndex]),r.status,editing)}${r.status !== 'normal' ? `<span class="record-overlay ${r.status === 'skipped' ? 'skip-overlay' : 'upgrade-overlay'}">${r.status === 'skipped' ? '已跳过' : '已升级'}</span>` : ''}</button>`).join('') + queue.map(row => `<button data-queue="${c.id}" data-index="${row.index}" data-growth="+${row.stats.length + row.plus2.length}" aria-label="${c.name} ${row.corrected ? '已修正' : '预测'} ${levelLabel(item, row.displayLevel)}，${row.status === 'skipped' ? '已跳过，' : row.status === 'upgraded' ? '已升级，' : ''}提升 ${row.stats.length} 点：${row.stats.join('、') || '无'}。考试至少 ${row.examMinimum}% 才能合格。${editing ? '修正这一条' : recordStatusActionLabel(row)}" class="record-chip queue-row ${processedCardHeld(item,true,row.index) ? 'processed-hold' : ''} ${M.scoreResult(M.ruleAt(item, M.nextSeq(item) + row.index), row.stats, row.plus2)?.grade === 'excellent' ? 'score-excellent-record' : ''} ${row.happy === null ? 'rating-pending' : row.happy ? 'happy' : 'angry'} ${row.status === 'skipped' ? 'skipped' : row.status === 'upgraded' ? 'upgraded' : ''} ${row.corrected ? 'corrected' : ''} ${editing ? 'editable' : ''} ">${editing ? pencilIcon('edit-pencil') : ''}${phone ? mobileCardHead(levelLabel(item, row.displayLevel), row.profession) : `<div><b>${levelLabel(item, row.displayLevel)}</b>${summaryClassMarkup(row.profession, c.id, row.index, true, window.RiggingSeed.recommendedChoices(state, item, c, row).length > 0)}${cardRatingMarkup(row.happy, c.id, row.index, true)}</div>`}<strong>+${row.stats.length + row.plus2.length}${scoreBadge(M.ruleAt(item, M.nextSeq(item) + row.index), row.stats, row.plus2, row.ranking)}</strong><p>${recordStats(row.stats)}</p>${queueExamMarkup(row)}${phone ? mobileCardSide(row.profession, row.ride, row.happy, c.id, row.index, true, window.RiggingSeed.recommendedChoices(state, item, c, row).length > 0) : ''}${row.handDrawnMark && row.status !== 'upgraded' ? HAND_DRAWN_MARK : ''}${rewindMarkup(c.id,row.index,true,levelLabel(item,row.displayLevel),row.status,editing)}${row.status !== 'normal' ? `<span class="record-overlay ${row.status === 'skipped' ? 'skip-overlay' : 'upgrade-overlay'}">${row.status === 'skipped' ? '已跳过' : '已升级'}</span>` : ''}</button>`).join('') : '<p class="empty">暂无记录</p>'}${processed && !processedVisible && !editing && processed===M.live(item).length+queue.length && !hasHeldProcessedCard(item) ? '<p class="processed-empty">暂无待处理加点</p>' : ''}</div></article>`;
+        <div class="records">${M.live(item).length || queue.length ? item.records.map((r, recordIndex) => r.deleted ? '' : `<button data-edit="${c.id}" data-index="${recordIndex}" data-growth="+${r.stats.length}" aria-label="${c.name} ${levelLabel(item, displayLevels[recordIndex])}，${r.status === 'skipped' ? '已跳过，' : r.status === 'upgraded' ? '已升级，' : ''}${r.ratingPending ? '待评价' : r.happy ? '满意' : '不满意'}，提升 ${r.stats.length} 点：${r.stats.join('、') || '无'}。${editing ? '编辑记录' : recordStatusActionLabel(r)}" class="record-chip ${processedCardHeld(item,false,r.id) ? 'processed-hold' : ''} ${M.scoreResult(M.ruleAt(item, r.seq), r.stats, r.plus2)?.grade === 'excellent' ? 'score-excellent-record' : ''} ${r.ratingPending ? 'rating-pending' : r.happy ? 'happy' : 'angry'} ${r.status === 'skipped' ? 'skipped' : r.status === 'upgraded' ? 'upgraded' : ''} ${editing ? 'editable' : ''} ">${editing ? pencilIcon('edit-pencil') : ''}${phone ? mobileCardHead(levelLabel(item, displayLevels[recordIndex]), shownClass(item, r).profession) : `<div><b>${levelLabel(item, displayLevels[recordIndex])}</b>${summaryClassMarkup(shownClass(item, r).profession, c.id, recordIndex, false)}${cardRatingMarkup(r.ratingPending ? null : r.happy, c.id, recordIndex, false)}</div>`}<strong>+${r.stats.length + (r.plus2?.length || 0)}${scoreBadge(M.ruleAt(item, r.seq), r.stats, r.plus2, window.RiggingSeed.rankContext(state, c, { ...historyConditions.get(r), profession: r.profession, ride: r.ride }))}</strong><p>${recordStats(r.stats)}</p>${phone ? mobileCardSide(shownClass(item, r).profession, shownClass(item, r).ride, r.ratingPending ? null : r.happy, c.id, recordIndex, false, false) : ''}${rewindMarkup(c.id,recordIndex,false,levelLabel(item,displayLevels[recordIndex]),r.status)}${processedOverlayMarkup(r)}</button>`).join('') + queue.map(row => `<button data-queue="${c.id}" data-index="${row.index}" data-growth="+${row.stats.length + row.plus2.length}" aria-label="${c.name} ${row.corrected ? '已修正' : '预测'} ${levelLabel(item, row.displayLevel)}，${row.status === 'skipped' ? '已跳过，' : row.status === 'upgraded' ? '已升级，' : ''}提升 ${row.stats.length} 点：${row.stats.join('、') || '无'}。考试至少 ${row.examMinimum}% 才能合格。${editing ? '修正这一条' : recordStatusActionLabel(row)}" class="record-chip queue-row ${processedCardHeld(item,true,row.index) ? 'processed-hold' : ''} ${M.scoreResult(M.ruleAt(item, M.nextSeq(item) + row.index), row.stats, row.plus2)?.grade === 'excellent' ? 'score-excellent-record' : ''} ${row.happy === null ? 'rating-pending' : row.happy ? 'happy' : 'angry'} ${row.status === 'skipped' ? 'skipped' : row.status === 'upgraded' ? 'upgraded' : ''} ${row.corrected ? 'corrected' : ''} ${editing ? 'editable' : ''} ">${editing ? pencilIcon('edit-pencil') : ''}${phone ? mobileCardHead(levelLabel(item, row.displayLevel), row.profession) : `<div><b>${levelLabel(item, row.displayLevel)}</b>${summaryClassMarkup(row.profession, c.id, row.index, true, window.RiggingSeed.hasRecommendedChoice(state, item, c, row))}${cardRatingMarkup(row.happy, c.id, row.index, true)}</div>`}<strong>+${row.stats.length + row.plus2.length}${scoreBadge(M.ruleAt(item, M.nextSeq(item) + row.index), row.stats, row.plus2, row.ranking)}</strong><p>${recordStats(row.stats)}</p>${queueExamMarkup(row)}${phone ? mobileCardSide(row.profession, row.ride, row.happy, c.id, row.index, true, window.RiggingSeed.hasRecommendedChoice(state, item, c, row)) : ''}${row.handDrawnMark && row.status !== 'upgraded' ? HAND_DRAWN_MARK : ''}${rewindMarkup(c.id,row.index,true,levelLabel(item,row.displayLevel),row.status)}${processedOverlayMarkup(row)}</button>`).join('') : '<p class="empty">暂无记录</p>'}${processed && !processedVisible && !editing && processed===M.live(item).length+queue.length && !hasHeldProcessedCard(item) ? '<p class="processed-empty">暂无待处理加点</p>' : ''}</div></article>`;
     }).join('') || '<div class="panel empty">添加人物</div>'}</div>`;
   if (app.querySelector('.summary-top')) {
     const template = document.createElement('template');
     template.innerHTML = markup;
-    syncChildren(app, template.content);
+    if (target) {
+      syncElement(app.querySelector('.summary-top'), template.content.querySelector('.summary-top'));
+      syncElement(target, template.content.querySelector('.journal'));
+    } else syncChildren(app, template.content);
   } else app.innerHTML = markup;
   // While the font gate hides the page (startup) a change cannot be seen, so it swaps without rolling.
   setMetrics([visibleRoster().length, boardTotal, boardHappy], document.documentElement.classList.contains('fonts-loading'));
-  refreshRowSelection();
+  if (target) refreshRecordRails(target);
+  else refreshRowSelection();
 }
 /* The step 3 counters. Each number is written in place (the summary is never redrawn for it) and, when it changes
    while the page is shown, its changed digits roll like Apple's numericText: an increase brings the new digit up
@@ -323,19 +337,7 @@ function syncChildren(current, desired) {
     } else {
       if (node !== cursor) current.insertBefore(node, cursor);
       if (node.nodeType === 1) {
-        const chipWidth = node.matches('.records') ? node.style.getPropertyValue('--chip-width') : '';
-        const recordColumns = node.matches('.records') ? node.style.getPropertyValue('--record-columns') : '';
-        for (const attribute of [...node.attributes]) {
-          if (!next.hasAttribute(attribute.name)) node.removeAttribute(attribute.name);
-        }
-        for (const attribute of [...next.attributes]) {
-          if (node.getAttribute(attribute.name) !== attribute.value) node.setAttribute(attribute.name, attribute.value);
-        }
-        // Rail sizing is measured at runtime; retain it through record updates.
-        if (chipWidth) node.style.setProperty('--chip-width', chipWidth);
-        if (recordColumns) node.style.setProperty('--record-columns', recordColumns);
-        // The counters keep their own digits (setMetric).
-        if (!node.matches('.metrics>div>b')) syncChildren(node, next);
+        syncElement(node, next);
       } else if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue;
     }
     cursor = node.nextSibling;
@@ -345,4 +347,24 @@ function syncChildren(current, desired) {
     cursor.remove();
     cursor = next;
   }
+}
+
+function syncElement(node, next) {
+  if (node.isEqualNode(next)) return;
+  const journal = node.matches('.journal'), selected = journal && node.classList.contains('row-selected');
+  const chipWidth = node.matches('.records') ? node.style.getPropertyValue('--chip-width') : '';
+  const recordColumns = node.matches('.records') ? node.style.getPropertyValue('--record-columns') : '';
+  for (const attribute of [...node.attributes]) {
+    if (journal && ['style', 'data-board-row'].includes(attribute.name)) continue;
+    if (!next.hasAttribute(attribute.name)) node.removeAttribute(attribute.name);
+  }
+  for (const attribute of [...next.attributes]) {
+    if (node.getAttribute(attribute.name) !== attribute.value) node.setAttribute(attribute.name, attribute.value);
+  }
+  if (selected) node.classList.add('row-selected');
+  // Rail sizing is measured at runtime; retain it through record updates.
+  if (chipWidth) node.style.setProperty('--chip-width', chipWidth);
+  if (recordColumns) node.style.setProperty('--record-columns', recordColumns);
+  // The counters keep their own digits (setMetric).
+  if (!node.matches('.metrics>div>b')) syncChildren(node, next);
 }

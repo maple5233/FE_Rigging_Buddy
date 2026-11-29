@@ -508,7 +508,12 @@ function applyDraftRating(d) {
 
 function ruleMarkup(rule, depth = 0) {
   if (!rule) return '<p class="rule-default">使用默认判定</p>';
-  if (rule.type === 'score') return `<div class="score-description"><p>${STATS.filter(stat => rule.weights[stat]).map(stat => `${stat} × ${rule.weights[stat]}`).join(' · ')}</p><p>欠佳 &lt; ${rule.satisfied} 分 · 合格 ≥ ${rule.satisfied} 分 · 优秀 ≥ ${rule.excellent} 分</p></div>`;
+  if (rule.type === 'score') {
+    const sp = rule.satisfiedPercent ?? 40, ep = rule.excellentPercent ?? 75;
+    const reference = M.scoreReference(rule.weights, sp, ep);
+    const cutoffs = reference ? `合格 ≥ ${sp}%（${reference.satisfied} 分） · 优秀 ≥ ${ep}%（${reference.excellent} 分）` : `合格 ≥ ${sp}% · 优秀 ≥ ${ep}%`;
+    return `<div class="score-description"><p>${STATS.filter(stat => rule.weights[stat]).map(stat => `${stat} × ${rule.weights[stat]}`).join(' · ')}</p><p>${cutoffs}</p></div>`;
+  }
   if (rule.type === 'stat') return `<span>${escapeValue(rule.stat)}提升</span>`;
   if (rule.type === 'total') return `<span>总点数${{gt:'大于',gte:'至少',lt:'少于',lte:'至多'}[rule.op]} ${rule.value} 点</span>`;
   if (rule.type === 'not') return `<div class="rule-description depth-${depth % 3}"><b>不满足以下条件</b>${ruleMarkup(rule.child, depth+1)}</div>`;
@@ -516,7 +521,7 @@ function ruleMarkup(rule, depth = 0) {
 }
 function ruleSummary(rule) {
   if (!rule) return '未设置';
-  if (rule.type === 'score') return `属性评分 · 合格 ≥ ${rule.satisfied} · 优秀 ≥ ${rule.excellent}`;
+  if (rule.type === 'score') return `属性评分 · 合格 ≥ ${rule.satisfiedPercent ?? 40}% · 优秀 ≥ ${rule.excellentPercent ?? 75}%`;
   if (rule.type === 'stat') return `${rule.stat}提升`;
   if (rule.type === 'total') return `总点数 ${{gt:'>',gte:'≥',lt:'<',lte:'≤'}[rule.op]} ${rule.value}`;
   if (rule.type === 'not') return '排除指定条件';
@@ -647,7 +652,7 @@ function openExpectationEditor(ids, initialRule) {
 }
 
 function openRuleEditor({ title, subtitle, initialRule, mixed, hasSource, templateName, namePlaceholder, onSave, onDelete, afterSave, parent }) {
-  let rule = M.copy(initialRule);
+  let rule = initialRule?.type === 'score' ? { type: 'score', weights: M.copy(initialRule.weights), satisfiedPercent: initialRule.satisfiedPercent ?? 40, excellentPercent: initialRule.excellentPercent ?? 75 } : M.copy(initialRule);
   let conditionDraft = rule?.type === 'score' ? null : M.copy(rule);
   let scoreDraft = rule?.type === 'score' ? M.copy(rule) : M.scorePreset();
   const isTemplate = templateName !== undefined;
@@ -684,13 +689,14 @@ function openRuleEditor({ title, subtitle, initialRule, mixed, hasSource, templa
     return `<div class="rule-group depth-${depth%3}" data-path="${path}"><div class="rule-group-head"><select data-field="type" aria-label="组合方式">${options([['all','与 · 全部满足'],['any','或 · 任一满足']],node.type)}</select><button data-negate="${path}">取反</button>${action}</div>${node.children.map((n,i)=>editor(n,`${path?path+'.':''}children.${i}`,depth+1)).join('')}<div class="rule-add"><select data-add="${path}" aria-label="添加条件"><option value="">＋ 添加条件</option><option value="stat">属性提升</option><option value="total">总点数</option><option value="all">条件组</option></select></div></div>`;
   }
   function scoreEditor(node) {
-    return `<div class="score-editor"><div class="score-presets" role="group" aria-label="评分预设">${[['physical','物理'],['magic','魔法'],['mixed','双刀'],['shield','物理盾'],['dual','双防·物'],['dualMagic','双防·魔']].map(([value,label]) => `<button data-score-preset="${value}">${label}</button>`).join('')}</div><div class="score-weights">${STATS.map(stat => `<label>${stat}<input type="number" min="0" max="100" step="0.5" data-weight="${stat}" aria-label="${stat}权重" value="${node.weights[stat] || 0}"></label>`).join('')}</div><div class="score-thresholds"><label><span>合格分<small data-score-reference="satisfied"></small></span><input aria-label="合格分" type="number" min="0.5" max="1800" step="0.5" data-threshold="satisfied" value="${node.satisfied}"></label><label><span>优秀分<small data-score-reference="excellent"></small></span><input aria-label="优秀分" type="number" min="0.5" max="1800" step="0.5" data-threshold="excellent" value="${node.excellent}"></label></div><p class="muted">权重为 0 的属性不计分。分数表示你的培养偏好，不是自然成长概率。</p></div>`;
+    return `<div class="score-editor"><div class="score-presets" role="group" aria-label="评分预设">${[['physical','物理'],['magic','魔法'],['mixed','双刀'],['shield','物理盾'],['dual','双防·物'],['dualMagic','双防·魔']].map(([value,label]) => `<button data-score-preset="${value}">${label}</button>`).join('')}</div><div class="score-weights">${STATS.map(stat => `<label>${stat}<input type="number" min="0" max="100" step="0.5" data-weight="${stat}" aria-label="${stat}权重" value="${node.weights[stat] || 0}"></label>`).join('')}</div><div class="score-thresholds"><label><span>合格线（%）<small data-score-reference="satisfied"></small></span><input aria-label="合格线（%）" type="number" min="1" max="99" step="1" data-threshold="satisfiedPercent" value="${node.satisfiedPercent ?? 40}"></label><label><span>优秀线（%）<small data-score-reference="excellent"></small></span><input aria-label="优秀线（%）" type="number" min="2" max="100" step="1" data-threshold="excellentPercent" value="${node.excellentPercent ?? 75}"></label></div><p class="muted">按加权得分占满分的百分比判定（默认 40% 合格、75% 优秀）。权重为 0 的属性不计分。</p></div>`;
   }
   function updateScoreReferences() {
     if (rule?.type !== 'score') return;
-    const reference = M.scoreReference(rule.weights);
+    const reference = M.scoreReference(rule.weights, rule.satisfiedPercent, rule.excellentPercent);
     dialog.querySelectorAll('[data-score-reference]').forEach(label => {
-      label.textContent = `（参考：${reference?.[label.dataset.scoreReference] ?? '—'}）`;
+      const value = reference?.[label.dataset.scoreReference];
+      label.textContent = Number.isFinite(value) ? `（${value} 分）` : '';
     });
   }
   dialog.addEventListener('input', event => {

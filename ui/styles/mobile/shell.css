@@ -72,6 +72,26 @@
     align-items: center;
     min-width: 44px;
   }
+  .m-nav-metrics {
+    display: none;
+    align-items: baseline;
+    gap: 12px;
+    margin-left: 10px;
+    color: var(--muted);
+    font: 400 12px/18px var(--font-ui);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .m-nav-metrics b {
+    margin-right: 3px;
+    color: var(--gold);
+    font-family: var(--font-number, var(--font-ui));
+    font-size: 16px;
+    font-weight: 400;
+  }
+  @media (width > 600px) {
+    .m-nav-metrics { display: inline-flex; }
+  }
   .m-nav-trailing { justify-content: flex-end; }
   .m-nav-title {
     position: absolute;

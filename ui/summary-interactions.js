@@ -18,10 +18,11 @@ function rememberListPosition() {
 
   notify('');
 }
-function returnToSummary() {
+function returnToSummary(id) {
   const previous = recordReturnPosition;
   recordReturnPosition = null;
-  page = 'summary'; render();
+  if (id && page === 'summary') renderSummary(id);
+  else { page = 'summary'; render(); }
   window.scrollTo(0, Number(state.summaryScroll) || 0);
   const rail = previous && desktopRecords.matches
     ? app.querySelector(`.journal.has-record-rail:not(.records-expanded)[data-sort-id="${previous.id}"] .records`)
@@ -49,6 +50,10 @@ function openSummaryRecord(b) {
   const item = state.roster.find(r => r.id === b.dataset.edit);
   const record = item.records[index];
   if (!editingCharacters.has(item.id)) {
+    if (!window.RiggingActions.canProcessAttempt(item, false, record)) {
+      notify('请先处理第一条待处理加点');
+      return true;
+    }
     const status = railState(b.closest('.records'));
     status.autoUntil = performance.now() + 1000;
     // Manual browsing cancels the timer, but row exit still settles this change.
@@ -61,7 +66,7 @@ function openSummaryRecord(b) {
     window.RiggingActions.cycleRecordStatus(record, item);
     holdProcessedCard(item,false,record.id,record.status);
     status.retiring = desktopRecords.matches && !compactRecords(item) && b.closest('.journal').matches('.has-record-rail:not(.records-expanded)');
-    returnToSummary();
+    returnToSummary(item.id);
     refocusVisibleRecord(item.id,b);
     const overlay = motionAllowed() && app.querySelector(`.record-chip[data-edit="${item.id}"][data-index="${index}"] .record-overlay`);
     if (overlay) overlay.animate(previousBackground

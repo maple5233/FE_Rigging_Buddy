@@ -5798,6 +5798,7 @@ input,textarea {
 .score-weights label, .score-thresholds label { display:flex; flex-direction:column; gap:6px; color:var(--gold); }
 .score-weights input, .score-thresholds input { width:100%; min-width:0; box-sizing:border-box; }
 .score-thresholds { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:20px 0 12px; }
+.score-thresholds small { margin-left:6px; color:var(--muted); font-size:12px; font-weight:400; white-space:nowrap; }
 .score-description p { margin:8px 0; line-height:1.6; }
 .score-badge { display:block; font:12px var(--font-body, sans-serif); line-height:1.5; white-space:nowrap; }
 .score-excellent { color:var(--gold); }
@@ -5876,8 +5877,6 @@ button.record-chip.score-excellent-record:hover,
   .evaluation-heading button { flex:none; }
 }
 
-.score-thresholds small { margin-left:6px; color:var(--muted); font-size:12px; font-weight:400; white-space:nowrap; }
-
 .restart-character-dialog { width:min(480px,94vw); padding:24px; overflow-y:auto; }
 .restart-character-dialog p { line-height:1.7; }
 .restart-character-dialog label { display:flex; flex-direction:column; gap:8px; }
@@ -5896,9 +5895,25 @@ button.record-chip.score-excellent-record:hover,
   main.summary-page .journal-actions>.processed-toggle { min-width:108px; padding-inline:6px; white-space:nowrap; }
 }
 
-#app.summary-page .journal-head :is(.current-profession-control,.current-level-control) { position:relative; display:inline-flex; align-items:center; gap:4px; min-width:0; min-height:24px; height:24px; margin:0; padding:0; border:0; border-radius:4px; background:transparent; color:inherit; font:inherit; line-height:20px; white-space:nowrap; cursor:pointer; }
-#app.summary-page .journal-head :is(.current-profession-control,.current-level-control):hover { color:var(--gold); }
+#app.summary-page .journal-head .current-level-control { position:relative; display:inline-flex; align-items:center; gap:4px; min-width:0; min-height:24px; height:24px; margin:0; padding:0; border:0; border-radius:4px; background:transparent; color:inherit; font:inherit; line-height:20px; white-space:nowrap; cursor:pointer; }
+#app.summary-page .journal-head .current-level-control:hover { color:var(--gold); }
 .current-profession-pencil { width:12px; height:12px; flex:none; color:var(--gold); }
+#app.summary-page .journal-head .current-profession-strip { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; min-width:0; margin:0; }
+#app.summary-page .journal-head .current-profession-strip :is(.quick-profession,.current-profession-control) { position:relative; display:inline-flex; align-items:center; justify-content:center; gap:4px; width:100%; min-width:0; min-height:34px; height:34px; margin:0; padding:0 6px; border:1px solid var(--line); border-radius:7px; background:transparent; color:var(--muted); font:inherit; font-size:12px; line-height:20px; white-space:nowrap; cursor:pointer; box-sizing:border-box; }
+#app.summary-page .journal-head .current-profession-strip :is(.quick-profession,.current-profession-control) span { margin:0; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession>.game-text { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+#app.summary-page .journal-head .current-profession-strip .current-profession-control { border-style:dashed; color:var(--muted); }
+#app.summary-page .journal-head .current-profession-strip :is(.quick-profession,.current-profession-control):hover { color:var(--ink); border-color:var(--gold); }
+#app.summary-page .journal-head .current-profession-strip .quick-profession.is-current { color:var(--gold); border-color:var(--gold); background:rgb(216 195 148 / .1); }
+#app.summary-page .journal-head .current-profession-strip .quick-profession-ride { position:relative; display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; margin:0; flex:none; border-radius:4px; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession-ride:hover { background:rgb(255 255 255 / .12); }
+#app.summary-page .journal-head .current-profession-strip .quick-profession-ride .ride-icon { width:20px; height:20px; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession-ride .ride-level { position:absolute; right:-3px; bottom:-2px; width:15px; height:15px; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession-remove { display:inline-flex; align-items:center; justify-content:center; width:15px; height:15px; flex:none; border-radius:4px; font-size:12px; line-height:1; opacity:.55; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession-remove:hover { opacity:1; color:var(--red); background:rgb(255 255 255 / .12); }
+#app.summary-page .journal-head .current-profession-strip.is-reordering { user-select:none; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession.is-dragging { opacity:.45; cursor:grabbing; }
+#app.summary-page .journal-head .current-profession-strip .quick-profession.is-drop-target { color:var(--gold); border-color:var(--gold); background:rgb(216 195 148 / .22); }
 
 /* Keep result-specific mount requirements visible when the mobile picker folds ride controls. */
 .better-ride-requirement { display:block; margin:3px 0 4px 36px; color:var(--muted); font-size:12px; line-height:1.6; white-space:normal; }
@@ -5908,7 +5923,13 @@ button.record-chip.score-excellent-record:hover,
 
 .sort-avatar { display:none; }
 
-.record-chip.editable:has(.record-rewind) { padding-bottom:40px !important; }
+.record-chip .record-overlay:has(.processed-stats) { flex-direction:column; gap:5px; padding-bottom:40px; }
+.record-chip .processed-status { font-size:18px; line-height:24px; }
+.record-chip .processed-stats { display:grid; grid-template-rows:repeat(2,14px); justify-items:center; max-width:100%; color:inherit; font:400 11px/14px var(--font-body,sans-serif); }
+.record-chip .processed-stats .stat-line { flex-wrap:nowrap; justify-content:center; }
+.record-chip .processed-stats .stat-name { flex-basis:auto; width:auto; }
+.record-chip .processed-stats sup { font-size:8px; }
 .record-rewind { position:absolute; left:10px; bottom:7px; z-index:3; display:inline-block; padding:3px 9px; border:1px solid var(--gold); border-radius:5px; background:var(--panel); color:var(--gold); font:12px/20px var(--font-body,sans-serif); white-space:nowrap; }
 .record-rewind:hover { filter:brightness(1.15); }
+.record-rewind:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
 .record-rewind[aria-disabled="true"] { opacity:.5; pointer-events:none; }

@@ -58,10 +58,14 @@ window.RiggingModel = (() => {
     function visit(node, depth) {
       if (!node || typeof node !== 'object' || ++count > limits.ruleNodes || depth > limits.ruleDepth) throw Error('条件过多或层级过深，请简化');
       if (node.type === 'score') {
+        const satisfiedPercent = node.satisfiedPercent ?? defaultScoreCutoffs.satisfiedPercent;
+        const excellentPercent = node.excellentPercent ?? defaultScoreCutoffs.excellentPercent;
         if (depth !== 0 || !node.weights || typeof node.weights !== 'object' || Array.isArray(node.weights) ||
             Object.entries(node.weights).some(([stat, value]) => !stats.includes(stat) || !Number.isFinite(value) || value < 0 || value > 100) ||
-            !Object.values(node.weights).some(value => value > 0) || !Number.isFinite(node.satisfied) || node.satisfied <= 0 ||
-            !Number.isFinite(node.excellent) || node.excellent <= node.satisfied || node.excellent > 1800) throw Error('评分需设置正权重，且 0 < 合格分 < 优秀分 ≤ 1800');
+            !Object.values(node.weights).some(value => value > 0) ||
+            !Number.isFinite(satisfiedPercent) || satisfiedPercent <= 0 ||
+            !Number.isFinite(excellentPercent) || excellentPercent <= satisfiedPercent || excellentPercent > 100)
+          throw Error('评分需设置正权重，且 0% < 合格线 < 优秀线 ≤ 100%');
       } else if (node.type === 'stat') { if (!stats.includes(node.stat)) throw Error('未知属性'); }
       else if (node.type === 'total') {
         if (!['gt', 'gte', 'lt', 'lte'].includes(node.op) || !Number.isInteger(node.value) || node.value < (node.op === 'lt' ? 1 : 0) || node.value > (node.op === 'gt' ? 8 : 9)) throw Error('总点数条件不正确');
@@ -112,10 +116,13 @@ window.RiggingModel = (() => {
     visit(rule, 0);
     return { nodes, depth };
   }
-  function scoreReference(weights) {
-    const maximum = stats.reduce((sum, stat) => sum + (weights[stat] ?? 0), 0);
-    if (!Number.isFinite(maximum)) return null;
-    return { maximum, satisfied: Math.floor(maximum / 2), excellent: Math.ceil(maximum * 3 / 4) };
+  const defaultScoreCutoffs = Object.freeze({ satisfiedPercent: 40, excellentPercent: 75 });
+  function scoreReference(weights, satisfiedPercent = defaultScoreCutoffs.satisfiedPercent, excellentPercent = defaultScoreCutoffs.excellentPercent) {
+    const maximum = Math.round(stats.reduce((sum, stat) => sum + (weights[stat] ?? 0), 0) * 1000) / 1000;
+    if (!Number.isFinite(maximum) || maximum <= 0) return null;
+    const satisfied = Number.isFinite(satisfiedPercent) ? Math.round(maximum * satisfiedPercent * 10) / 1000 : null;
+    const excellent = Number.isFinite(excellentPercent) ? Math.round(maximum * excellentPercent * 10) / 1000 : null;
+    return { maximum, satisfied, excellent, satisfiedPercent, excellentPercent };
   }
   function scorePreset(name = 'physical') {
     const profiles = {
@@ -127,26 +134,27 @@ window.RiggingModel = (() => {
       dualMagic: { 魔力: 3, 速度: 3, 技巧: 3, 防守: 5, 魔防: 5 }
     };
     const weights = { ...Object.fromEntries(stats.map(stat => [stat, stat === '魅力' ? 0 : 1])), ...profiles[name] };
-    const reference = scoreReference(weights);
-    return { type: 'score', weights, satisfied: reference.satisfied, excellent: reference.excellent };
+    return { type: 'score', weights, satisfiedPercent: defaultScoreCutoffs.satisfiedPercent, excellentPercent: defaultScoreCutoffs.excellentPercent };
   }
-  // Upgrade only the previous preset cutoffs; keep hand-edited thresholds intact.
+  // Migrate legacy raw-point cutoffs to percentage thresholds (default 40% / 75%).
   function refreshScorePreset(rule) {
     if (rule?.type !== 'score') return false;
-    const preset = ['physical', 'magic', 'mixed', 'shield', 'dual', 'dualMagic'].map(scorePreset)
-      .find(preset => stats.every(stat => (rule.weights[stat] || 0) === preset.weights[stat]));
-    const maximum = Object.values(rule.weights).reduce((sum, weight) => sum + weight, 0);
-    if (!preset || rule.satisfied !== Math.round(maximum / 2) || rule.excellent !== Math.round(maximum * 3 / 4)) return false;
-    const changed = rule.satisfied !== preset.satisfied || rule.excellent !== preset.excellent;
-    rule.satisfied = preset.satisfied; rule.excellent = preset.excellent;
-    return changed;
+    const hadLegacy = Object.hasOwn(rule, 'satisfied') || Object.hasOwn(rule, 'excellent');
+    const missingPercent = !Number.isFinite(rule.satisfiedPercent) || !Number.isFinite(rule.excellentPercent);
+    delete rule.satisfied; delete rule.excellent;
+    if (!Number.isFinite(rule.satisfiedPercent)) rule.satisfiedPercent = defaultScoreCutoffs.satisfiedPercent;
+    if (!Number.isFinite(rule.excellentPercent)) rule.excellentPercent = defaultScoreCutoffs.excellentPercent;
+    return hadLegacy || missingPercent;
   }
   function scoreResult(rule, raised, plus2 = []) {
     if (rule?.type !== 'score') return null;
+    const satisfiedPercent = rule.satisfiedPercent ?? defaultScoreCutoffs.satisfiedPercent;
+    const excellentPercent = rule.excellentPercent ?? defaultScoreCutoffs.excellentPercent;
+    const reference = scoreReference(rule.weights, satisfiedPercent, excellentPercent);
+    const maximum = reference?.maximum || 0;
     // +2 gains count twice; duplicate stat names in an input never count twice.
     const value = Math.round([...new Set(raised)].reduce((sum, stat) => sum + (rule.weights[stat] || 0) * (plus2.includes(stat) ? 2 : 1), 0) * 1000) / 1000;
-    const grade = value >= rule.excellent ? 'excellent' : value >= rule.satisfied ? 'satisfied' : 'poor';
-    const maximum = scoreReference(rule.weights)?.maximum || 0;
+    const grade = reference && value >= reference.excellent ? 'excellent' : reference && value >= reference.satisfied ? 'satisfied' : 'poor';
     return { value, percentage: maximum > 0 ? Math.round(value / maximum * 100) : 0, grade, label: { excellent: '优秀', satisfied: '合格', poor: '欠佳' }[grade] };
   }
   function evaluate(rule, raised, plus2 = []) {

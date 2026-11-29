@@ -65,7 +65,7 @@ async function showSeedEvaluation(id, mode = null) {
     const rig=field('mode').value==='rig';
     if(rig) dialog.querySelector('.rig-fields').hidden=false;
     dialog.classList.toggle('is-rig',rig);
-    const r=rule(); dialog.querySelector('.evaluation-weights').textContent=`${STATS.map(stat=>`${stat} ${r.weights[stat]||0}`).join(' · ')}；合格 ${r.satisfied} / 优秀 ${r.excellent}`;
+    const r=rule(), sp=r.satisfiedPercent??40, ep=r.excellentPercent??75, ref=M.scoreReference(r.weights,sp,ep); dialog.querySelector('.evaluation-weights').textContent=`${STATS.map(stat=>`${stat} ${r.weights[stat]||0}`).join(' · ')}；合格 ≥ ${sp}%（${ref.satisfied}） / 优秀 ≥ ${ep}%（${ref.excellent}）`;
     field('seed').readOnly=field('source').value==='current'; field('start').readOnly=field('source').value==='current';
     if(field('source').value==='current') { field('seed').value=item.seed.value; field('start').value=currentLevel; }
     const start=routes.querySelector('[data-from]'); if(start) start.value=field('start').value;
@@ -99,8 +99,8 @@ async function showSeedEvaluation(id, mode = null) {
       if(current.value===''||goal.value==='') throw Error(`请填写${STATS[index]}的当前及目标白值`);
       return {stat:growthStats.indexOf(STATS[index]),current:Number(current.value),target:Number(goal.value)};
     });
-    const r=rule();
-    return {mode:field('mode').value,seed:Number(field('seed').value),start,end,join:Number(field('join').value),route,civilian:{profession:base||route[0].profession,events:eventList(base||route[0].profession,null)},weights:growthStats.map(stat=>r.weights[stat]||0),satisfied:r.satisfied,excellent:r.excellent,targets,allowCivilian:Boolean(base)&&Boolean(field('civilian')?.checked),beam:Number(field('beam')?.value||300),maxExams:Number(field('maxExams')?.value||0),perLevel:Number(field('perLevel')?.value||0),
+    const r=rule(), sp=r.satisfiedPercent??40, ep=r.excellentPercent??75, ref=M.scoreReference(r.weights,sp,ep);
+    return {mode:field('mode').value,seed:Number(field('seed').value),start,end,join:Number(field('join').value),route,civilian:{profession:base||route[0].profession,events:eventList(base||route[0].profession,null)},weights:growthStats.map(stat=>r.weights[stat]||0),satisfied:ref.satisfied,excellent:ref.excellent,targets,allowCivilian:Boolean(base)&&Boolean(field('civilian')?.checked),beam:Number(field('beam')?.value||300),maxExams:Number(field('maxExams')?.value||0),perLevel:Number(field('perLevel')?.value||0),
       examCandidates:jobs.filter(job=>!window.PROFESSIONS.base.includes(job)&&!A.classUnlocked(item,job)&&!route.some(r=>r.profession===job)).map(profession=>({profession,tier:S.classTier(profession)})).sort((a,b)=>a.tier-b.tier)};
   }
   function renderResult(result,input) {

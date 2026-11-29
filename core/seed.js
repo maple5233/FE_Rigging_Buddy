@@ -107,6 +107,28 @@ window.RiggingSeed = (() => {
     return betterChoices(state, item, c, row).filter(choice => classTier(choice.profession) <= cap && (!unlockedOnly || actions.classUnlocked(item, choice.profession)));
   }
 
+  // Cards only need the marker; keep that small result instead of recalculating every choice on each redraw.
+  const recommendationMarks = new Map();
+  function hasRecommendedChoice(state, item, c, row) {
+    if (!ready() || row.status !== 'normal' || row.corrected) return false;
+    const key = JSON.stringify([c.id, personId(c), row.seed, row.level, row.part3, row.profession, row.ride,
+      row.stats, row.plus2, row.happy, model.ruleAt(item, model.nextSeq(item) + row.index),
+      state.dlc === true, state.route, recommendCap(state, row.part3 === true),
+      recommendUnlockedOnly(state, item) ? item.unlockedClasses : null]);
+    if (recommendationMarks.has(key)) return recommendationMarks.get(key);
+    const rule = model.ruleAt(item, model.nextSeq(item) + row.index);
+    const score = model.scoreResult(rule, row.stats, row.plus2)?.value;
+    const cap = recommendCap(state, row.part3 === true), unlockedOnly = recommendUnlockedOnly(state, item);
+    const better = rowChoices(state, c, row).some(choice => classTier(choice.profession) <= cap &&
+      (!unlockedOnly || actions.classUnlocked(item, choice.profession)) &&
+      (score !== undefined ? model.scoreResult(rule, choice.stats, choice.plus2).value > score :
+        choice.stats.length + choice.plus2.length > row.stats.length + row.plus2.length ||
+        (row.happy !== true && model.evaluate(rule, choice.stats, choice.plus2) === true)));
+    if (recommendationMarks.size >= 4096) recommendationMarks.delete(recommendationMarks.keys().next().value);
+    recommendationMarks.set(key, better);
+    return better;
+  }
+
   /* 考试推荐: which classes beat the forecast most, to take their exam first. The rows are those after the
      newest 已升级 (or all of them) up to the level cap, skipped rows left out; the user may narrow them to a
      level range within that. An option is a class with one ride at one friendship level. Its points are the
@@ -680,6 +702,6 @@ window.RiggingSeed = (() => {
     return Boolean(event) && event.growth[game.stats.indexOf(stat)] > 100;
   }
 
-  return { MIN_RECORDS, load, ready, eligible, growthRank, rankContext, queueRows, rowDisplayLevel, cycleRowStatus, toggleHandDrawnMark, clearForecast, rowDraft, draftPrediction, saveRow, applyRowClass, toggleRowHappy, betterChoices, recommendedChoices, classTier, recommendCap, recommendUnlockedOnly, examStats, examRange, examEntries, hasCorrection, search, applyFound, chainKey, correctionTarget, canPlus2,
+  return { MIN_RECORDS, load, ready, eligible, growthRank, rankContext, queueRows, rowDisplayLevel, cycleRowStatus, toggleHandDrawnMark, clearForecast, rowDraft, draftPrediction, saveRow, applyRowClass, toggleRowHappy, betterChoices, recommendedChoices, hasRecommendedChoice, classTier, recommendCap, recommendUnlockedOnly, examStats, examRange, examEntries, hasCorrection, search, applyFound, chainKey, correctionTarget, canPlus2,
     internals: { personId: c => personId(c), jobOf: name => jobs.get(name), eventOf, get game() { return game; } } };
 })();

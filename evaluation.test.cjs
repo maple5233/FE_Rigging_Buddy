@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const load=()=>import('./core/evaluation.mjs');
 const event=(growth=Array(9).fill(0),guarantee=0)=>({growth,guarantee,room:Array(9).fill(32767)});
 function fixture(overrides={}) {
-  const input={mode:'natural',seed:123,start:44,end:47,join:1,weights:[0,0,0,5,0,0,0,0,0],satisfied:2,excellent:4,targets:[{stat:3,current:20,target:21}],beam:300,maxExams:10,perLevel:4,allowCivilian:false,examCandidates:[{profession:'斗士',tier:1}],...overrides};
+  const input={mode:'natural',seed:123,start:44,end:47,join:1,weights:[0,0,0,5,0,0,0,0,0],targets:[{stat:3,current:20,target:21}],beam:300,maxExams:10,perLevel:4,allowCivilian:false,examCandidates:[{profession:'斗士',tier:1}],...overrides};
   const events=Array.from({length:input.end-input.start},()=>event([0,0,0,100,0,0,0,0,0]));
   input.route=overrides.route||[{profession:'猎兵',from:input.start,early:input.start,unlocked:true,events}];
   input.civilian=overrides.civilian||{profession:'平民',events};return input;
@@ -19,7 +19,7 @@ test('45 boundary counts growth to 45 once; overall reranks identical seeds at B
 });
 test('natural ranking uses pass then excellence then weighted total',async()=>{
   const {naturalEvaluation,naturalTrace}=await load();
-  const input=fixture();input.route[0].events=input.route[0].events.map(()=>event([0,50,0,50,50,0,0,0,0]));input.weights=[0,4,0,5,5,0,0,0,0];input.satisfied=7;input.excellent=12;
+  const input=fixture();input.route[0].events=input.route[0].events.map(()=>event([0,50,0,50,50,0,0,0,0]));input.weights=[0,4,0,5,5,0,0,0,0];
   const a=naturalEvaluation(input);assert.equal(a.overall.gains.reduce((s,n,i)=>s+n*input.weights[i],0),a.overall.score);
   assert.deepEqual(naturalTrace(input,input.seed).overall.gains,a.overall.gains);assert.ok(a.overall.percentile>=0&&a.overall.percentile<=100);
 });

@@ -40,7 +40,12 @@
     min-width: 0;
     min-height: 36px;
     margin: 0;
-    padding: 0 76px 0 0;
+    padding: 0;
+  }
+  #app.summary-page:not(.multi-select-mode) .summary-top .selection-toolbar-anchor { display: none; }
+  @media (width > 600px) {
+    #app.summary-page:not(.multi-select-mode) .summary-top { padding: 0; }
+    #app.summary-page:not(.multi-select-mode) .summary-top>.metrics { display: none; }
   }
   #app.summary-page.m-sort-mode .summary-top>.metrics { padding-right: 0; }
   #app.summary-page .summary-top .metrics>div {
@@ -310,7 +315,7 @@
     grid-area: 1 / 1;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "pic pic" "level extra" "current current";
+    grid-template-areas: "pic pic" "level extra" "profession profession";
     align-self: start;
     align-content: start;
     align-items: center;
@@ -485,6 +490,8 @@
   #app.summary-page.m-board .journal-actions>button::after { content: ''; position: absolute; inset: -4px; }
   #app.summary-page.m-board .journal .records {
     grid-area: 3 / 1;
+    /* Each column scrolls independently; its cards must not resize the shared subgrid rows. */
+    contain: size layout;
     align-self: stretch;
     /* The rail scrolls inside its row, never grows the row: WebKit does not stretch a subgrid item by itself. */
     height: 100%;
@@ -833,9 +840,13 @@
 }
 
 @media(width < 1750px) {
-  #app.summary-page.m-board .journal-head .current-state { grid-area:current; display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; height:24px; margin:0; padding:0 12px; font-size:12px; line-height:20px; }
-  #app.summary-page.m-board .journal-head .current-state>span { min-width:0; margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #app.summary-page:is(.m-sort-mode,.multi-select-mode) .journal-head .current-state { display:none; }
+  #app.summary-page.m-board .journal-head .current-state { display:contents; }
+  #app.summary-page.m-board .journal-head .current-level-control { grid-area:level; justify-self:start; height:32px; margin:4px 0 0; padding:0 0 0 12px; font-size:12px; line-height:16px; }
+  #app.summary-page.m-board .journal-head .current-profession-strip { grid-area:profession; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; gap:6px; min-height:74px; margin:2px 0 0; padding:0 12px; box-sizing:border-box; }
+  #app.summary-page:is(.m-sort-mode,.multi-select-mode) .journal-head .current-state { display:contents; }
+  #app.summary-page:is(.m-sort-mode,.multi-select-mode) .journal-head .current-level-control { grid-area:level; align-self:center; justify-self:start; font-size:13px; line-height:18px; pointer-events:none; }
+  #app.summary-page:is(.m-sort-mode,.multi-select-mode) .journal-head .current-level-control .current-profession-pencil,
+  #app.summary-page:is(.m-sort-mode,.multi-select-mode) .journal-head .current-profession-strip { display:none; }
 }
 
 /* Sorting uses portraits in reading order; multi-select keeps its detailed list. */

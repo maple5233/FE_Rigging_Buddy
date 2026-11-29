@@ -2,14 +2,21 @@ import {simulateLevel, simulateExam} from './seed-engine.js';
 
 const periods = ['pre', 'post', 'overall'];
 const weightedScore = (gains,weights) => Math.round(gains.reduce((sum,n,i)=>sum+n*weights[i],0)*1000)/1000;
+const scoreThresholds = input => {
+  const maximum = Math.round(input.weights.reduce((sum,n)=>sum+n,0)*1000)/1000;
+  return {
+    satisfied: Number.isFinite(input.satisfied) ? input.satisfied : Math.round(maximum * 400) / 1000,
+    excellent: Number.isFinite(input.excellent) ? input.excellent : Math.round(maximum * 750) / 1000
+  };
+};
 const blank = () => ({count:0, pass:0, excellent:0, score:0, gains:Array(9).fill(0)});
 const compare = (a,b) => a.pass-b.pass || a.excellent-b.excellent || a.score-b.score;
 export const tier = percentile => percentile >= 90 ? 'S' : percentile >= 70 ? 'A' : percentile >= 30 ? 'B' : percentile >= 10 ? 'C' : 'D';
-function add(total, gains, rule) {
+function add(total, gains, rule, thresholds) {
   const score = weightedScore(gains,rule.weights);
   total.count++; total.score = Math.round((total.score+score)*1000)/1000;
-  if (score >= rule.satisfied) total.pass++;
-  if (score >= rule.excellent) total.excellent++;
+  if (score >= thresholds.satisfied) total.pass++;
+  if (score >= thresholds.excellent) total.excellent++;
   gains.forEach((n,i) => total.gains[i] += n);
 }
 function stageAt(input, level) {
@@ -28,7 +35,8 @@ export function validateInput(input) {
   });
   const events=[...input.route.flatMap(r=>r.events), ...input.civilian.events];
   if (events.some(e => !Array.isArray(e.growth) || e.growth.length!==9 || e.growth.some(n=>!Number.isFinite(n)||n<0||n>1000) || !integer(e.guarantee,0,9))) throw Error('成长数据无效');
-  if (input.weights.length!==9 || input.weights.some(n=>!Number.isFinite(n)||n<0||n>100) || !input.weights.some(n=>n>0) || !Number.isFinite(input.satisfied) || !Number.isFinite(input.excellent) || input.satisfied<=0 || input.excellent<=input.satisfied) throw Error('请设置有效的属性评分规则');
+  if (input.weights.length!==9 || input.weights.some(n=>!Number.isFinite(n)||n<0||n>100) || !input.weights.some(n=>n>0)) throw Error('请设置有效的属性评分规则');
+  if ((input.satisfied!==undefined || input.excellent!==undefined) && (!Number.isFinite(input.satisfied) || !Number.isFinite(input.excellent) || input.satisfied<=0 || input.excellent<=input.satisfied)) throw Error('请设置有效的属性评分规则');
   if (input.mode==='rig') {
     if (!input.targets?.length || input.targets.some(t=>!integer(t.stat,0,8)||!integer(t.current,0,999)||!integer(t.target,t.current,999)) || new Set(input.targets.map(t=>t.stat)).size!==input.targets.length) throw Error('请填写一项或多项目标白值，目标不能低于当前');
     if (!integer(input.beam,50,1000) || !integer(input.maxExams,0,200) || !integer(input.perLevel,0,30)) throw Error('搜索预算无效');
@@ -36,11 +44,11 @@ export function validateInput(input) {
   return input;
 }
 export function naturalTrace(input,seed) {
-  const result={pre:blank(),post:blank(),overall:blank()};
+  const result={pre:blank(),post:blank(),overall:blank()}, thresholds=scoreThresholds(input);
   for(let level=input.start;level<input.end;level++) {
     const event=input.route[stageAt(input,level)].events[level-input.start];
     const step=simulateLevel(seed,event); seed=step.next;
-    add(result[level<45?'pre':'post'],step.gains,input); add(result.overall,step.gains,input);
+    add(result[level<45?'pre':'post'],step.gains,input,thresholds); add(result.overall,step.gains,input,thresholds);
   }
   return result;
 }

@@ -1,5 +1,7 @@
-"""Serve this GitHub Pages app locally: python3 dev-server.py [port]."""
+"""Serve this GitHub Pages app locally: python3 dev-server.py [port] [--host HOST] [--port PORT] [--backup-dir DIR]."""
+import argparse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 from datetime import datetime
 import json
@@ -10,7 +12,9 @@ import uuid
 from urllib.parse import urlsplit, unquote
 
 ROOT = Path(__file__).resolve().parent
-BACKUPS = ROOT / '.local-backups'
+DEFAULT_HOST = '127.0.0.1'
+DEFAULT_PORT = 8765
+BACKUPS = Path(os.environ['RIGGING_BUDDY_BACKUP_DIR']).expanduser() if os.environ.get('RIGGING_BUDDY_BACKUP_DIR') else ROOT / '.local-backups'
 MAX_BYTES = 10 * 1024 * 1024
 
 
@@ -43,7 +47,11 @@ class Handler(SimpleHTTPRequestHandler):
     def local_request(self):
         # A public page must not write to this local service via DNS rebinding or a form.
         host = self.headers.get('Host', '')
-        return host == f'127.0.0.1:{self.server.server_port}' and self.headers.get('Origin', f'http://{host}') == f'http://{host}'
+        bound_host, port = self.server.server_address[:2]
+        allowed_hosts = {f'{bound_host}:{port}'}
+        if bound_host == '127.0.0.1':
+            allowed_hosts.add(f'localhost:{port}')
+        return host in allowed_hosts and self.headers.get('Origin', f'http://{host}') == f'http://{host}'
 
     def do_POST(self):
         if urlsplit(self.path).path != '/api/backups':
@@ -57,7 +65,7 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict) or data.get('version') not in (1, 2) or not isinstance(data.get('roster'), list):
                 raise ValueError('备份格式无效')
-            BACKUPS.mkdir(exist_ok=True)
+            BACKUPS.mkdir(parents=True, exist_ok=True)
             name = f"Rigging-Buddy-{datetime.now():%Y-%m-%d_%H-%M-%S}_{uuid.uuid4().hex[:8]}.json"
             text = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)
             if len(text.encode()) > MAX_BYTES:
@@ -109,7 +117,22 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def parse_config(argv=None, environ=None):
+    env = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(description='Serve Rigging Buddy locally with project backup API.')
+    parser.add_argument('positional_port', nargs='?', type=int, help='Port to listen on (legacy positional form).')
+    parser.add_argument('--host', default=env.get('RIGGING_BUDDY_HOST', DEFAULT_HOST), help='Bind host (env: RIGGING_BUDDY_HOST).')
+    parser.add_argument('--port', type=int, default=None, help='Bind port (env: RIGGING_BUDDY_PORT).')
+    parser.add_argument('--backup-dir', default=env.get('RIGGING_BUDDY_BACKUP_DIR'), help='Backup directory (env: RIGGING_BUDDY_BACKUP_DIR).')
+    args = parser.parse_args(argv)
+    port = args.port if args.port is not None else (args.positional_port if args.positional_port is not None else int(env.get('RIGGING_BUDDY_PORT', DEFAULT_PORT)))
+    backup_dir = Path(args.backup_dir).expanduser() if args.backup_dir else ROOT / '.local-backups'
+    if not backup_dir.is_absolute():
+        backup_dir = (ROOT / backup_dir).resolve()
+    return args.host, port, backup_dir
+
+
 if __name__ == '__main__':
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    print(f'Rigging Buddy: http://127.0.0.1:{port}', flush=True)
-    Server(('127.0.0.1', port), Handler).serve_forever()
+    host, port, BACKUPS = parse_config()
+    print(f'Rigging Buddy: http://{host}:{port}', flush=True)
+    Server((host, port), Handler).serve_forever()
