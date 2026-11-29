@@ -19,7 +19,7 @@ function openSlotManager() {
   dialog.setAttribute('aria-label', '路线存档槽管理');
 
   const presetButtons = S.ROUTE_PRESETS.map(p =>
-    `<button type="button" class="slot-preset-btn${p.savior ? ' primary' : ''}" data-create-preset="${p.key}">${escapeValue(p.name)}</button>`
+    `<button type="button" class="slot-preset-btn" data-create-preset="${p.key}">${escapeValue(p.name)}</button>`
   ).join('');
 
   dialog.innerHTML = `
