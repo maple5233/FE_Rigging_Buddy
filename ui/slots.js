@@ -67,7 +67,7 @@ function openSlotManager() {
           ${active ? '' : `<button type="button" class="primary" data-switch-slot="${escapeValue(slot.id)}">切换</button>`}
           ${isSaviorSlot(slot) && active ? `<button type="button" class="primary" data-open-savior>跨线选种</button>` : ''}
           <button type="button" data-rename-slot="${escapeValue(slot.id)}">重命名</button>
-          <button type="button" class="danger-text" data-delete-slot="${escapeValue(slot.id)}" ${slots.length <= 1 ? 'disabled' : ''}>删除</button>
+          <button type="button" class="danger-text" data-delete-slot="${escapeValue(slot.id)}">删除</button>
         </div>
       </article>`;
     }).join('');
@@ -109,7 +109,11 @@ function openSlotManager() {
       if (!await confirmRecordDeletion(`确定删除存档槽「${target.name}」吗？`, '删除', '该槽位内的本地记录将被移除。')) return;
       try {
         const nextId = slotStore.remove(id);
-        if (id === activeSlotId) switchToSlot(nextId, { saveCurrent: false });
+        if (nextId === null) {
+          clearActiveSlotToEmpty();
+        } else if (id === activeSlotId) {
+          switchToSlot(nextId, { saveCurrent: false });
+        }
         drawList();
         notify(`已删除存档槽「${target.name}」`);
       } catch (err) {

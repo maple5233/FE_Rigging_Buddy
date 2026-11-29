@@ -50,6 +50,10 @@ test('empty storage creates no default slot until a route is chosen', () => {
   assert.equal(store.list().length, 1);
   assert.equal(store.list()[0].name, '蕾达');
   assert.equal(store.startId(), leda.id);
+  const afterDelete = store.remove(leda.id);
+  assert.equal(afterDelete, null);
+  assert.deepEqual([...store.list()], []);
+  assert.equal(store.startId(), null);
 });
 
 test('multi-slot bundle exports all slots in one v3 JSON and restores cleanly', () => {

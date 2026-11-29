@@ -1188,6 +1188,16 @@ function chooseImportFile({ asNewSlot = false } = {}) {
   importAsNewSlot = asNewSlot;
   document.querySelector('#import-file').click();
 }
+function clearActiveSlotToEmpty() {
+  activeSlotId = null;
+  clearRowSelection(); editingCharacters.clear(); activeRecord = null; query = '';
+  clearDrag(); clearRecordDraft(); seedMessages.clear();
+  state = trackState({ version: 2, roster: [], selection: [], initialLevels: {} });
+  page = 'select';
+  lastLocalSave = null;
+  render();
+  window.scrollTo(0, 0);
+}
 function applyLoadedSlotData(data, nextId) {
   activeSlotId = nextId;
   clearRowSelection(); editingCharacters.clear(); activeRecord = null; query = '';

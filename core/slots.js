@@ -223,14 +223,19 @@ window.RiggingSlots = (() => {
 
     function remove(id) {
       const slots = list();
-      if (slots.length <= 1) throw Error('至少保留一个存档槽');
       if (!slots.some(s => s.id === id)) throw Error('找不到目标存档槽');
       local().removeItem(keyOf(id));
       local().removeItem(draftKeyOf(id));
+      const remaining = slots.filter(s => s.id !== id);
+      if (!remaining.length) {
+        local().removeItem(indexKey);
+        try { session().removeItem(activeKey); } catch { /* Optional. */ }
+        return null;
+      }
       let nextId = null;
       writeIndex(index => {
-        index.slots = index.slots.filter(s => s.id !== id);
-        if (index.last === id) index.last = index.slots[0].id;
+        index.slots = remaining;
+        if (index.last === id) index.last = remaining[0].id;
         nextId = index.last;
         return index;
       });
